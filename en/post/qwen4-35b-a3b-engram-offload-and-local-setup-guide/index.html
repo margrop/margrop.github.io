@@ -1,0 +1,1367 @@
+<!DOCTYPE html>
+<html lang="en-US">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Why Does a &#39;35B&#39; Model Weigh 56.8B? Qwen4-35B-A3B Day-1 Deep Dive: 20.5B Engram SSD Offload, Naive MLX 4-bit Collapse &amp; 3-OS Auto-Config Scripts - Margrop Blog</title>
+<meta name="description" content="Released on December 4, 2026 under Apache 2.0, Alibaba&#39;s Qwen4-35B-A3B packs 35B core weights (only 3.8B active per token), native 1,048,576-token context, native text/image/video understanding, and a …">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://blog.margrop.net/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/"><meta property="og:site_name" content="Margrop Blog">
+<meta property="og:title" content="Why Does a &#39;35B&#39; Model Weigh 56.8B? Qwen4-35B-A3B Day-1 Deep Dive: 20.5B Engram SSD Offload, Naive MLX 4-bit Collapse &amp; 3-OS Auto-Config Scripts - Margrop Blog">
+<meta property="og:description" content="Released on December 4, 2026 under Apache 2.0, Alibaba&#39;s Qwen4-35B-A3B packs 35B core weights (only 3.8B active per token), native 1,048,576-token context, native text/image/video understanding, and a …">
+<meta property="og:url" content="https://blog.margrop.net/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/">
+<meta property="og:locale" content="en_US"><meta property="og:type" content="article"><meta property="og:locale:alternate" content="zh_CN"><meta property="og:image" content="https://blog.margrop.net/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/01-cover-en.webp"><meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Why Does a &#39;35B&#39; Model Weigh 56.8B? Qwen4-35B-A3B Day-1 Deep Dive: 20.5B Engram SSD Offload, Naive MLX 4-bit Collapse &amp; 3-OS Auto-Config Scripts - Margrop Blog">
+<meta name="twitter:description" content="Released on December 4, 2026 under Apache 2.0, Alibaba&#39;s Qwen4-35B-A3B packs 35B core weights (only 3.8B active per token), native 1,048,576-token context, native text/image/video understanding, and a …"><meta name="twitter:site" content="@MargropMe">
+<meta name="twitter:creator" content="@MargropMe"><meta name="twitter:image" content="https://blog.margrop.net/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/01-cover-en.webp"><link rel="alternate" hreflang="zh-CN" href="https://blog.margrop.net/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/"><link rel="alternate" hreflang="en-US" href="https://blog.margrop.net/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/"><link rel="alternate" hreflang="x-default" href="https://blog.margrop.net/"><meta property="article:published_time" content="2026-12-05T11:30:00&#43;08:00">
+<meta property="article:modified_time" content="2026-12-05T11:30:00&#43;08:00"><meta property="article:tag" content="AI"><meta property="article:tag" content="大模型"><meta property="article:tag" content="LLM"><meta property="article:tag" content="Qwen"><meta property="article:tag" content="Qwen4"><meta property="article:tag" content="MoE"><meta property="article:tag" content="AI Agent"><meta property="article:tag" content="本地大模型"><meta property="article:tag" content="Local LLM"><meta property="article:tag" content="Benchmark"><meta property="article:tag" content="架构"><meta property="article:tag" content="Architecture"><meta property="article:tag" content="故障排查"><meta property="article:tag" content="Troubleshooting"><meta property="article:tag" content="避坑指南"><meta property="article:tag" content="深度评测"><meta property="article:tag" content="自动化"><meta property="article:tag" content="Automation"><meta property="article:tag" content="Windows 11"><meta property="article:tag" content="Ubuntu 26.04"><meta property="article:tag" content="macOS 27"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting","author":{"@type":"Person","name":"Margrop"},"dateModified":"2026-12-05T11:30:00+08:00","datePublished":"2026-12-05T11:30:00+08:00","description":"Released on December 4, 2026 under Apache 2.0, Alibaba\u0026#39;s Qwen4-35B-A3B packs 35B core weights (only 3.8B active per token), native 1,048,576-token context, native text/image/video understanding, and a …","headline":"Why Does a '35B' Model Weigh 56.8B? Qwen4-35B-A3B Day-1 Deep Dive: 20.5B Engram SSD Offload, Naive MLX 4-bit Collapse \u0026 3-OS Auto-Config Scripts","image":"https://blog.margrop.net/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/01-cover-en.webp","inLanguage":"en-US","mainEntityOfPage":"https://blog.margrop.net/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/","url":"https://blog.margrop.net/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/"}</script>
+    <meta name="baidu-site-verification" content="code-sVFZ8SER59" />
+    <script src="/js/theme-toggle.js"></script>
+
+    
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-3J2W592DHJ"></script>
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      gtag('js', new Date());
+      gtag('config', 'G-3J2W592DHJ');
+    </script>
+
+    <style>
+    :root {
+        color-scheme: light;
+        --page-bg: #fff;
+        --surface-bg: #f4f4f4;
+        --text: #222;
+        --muted: #666;
+        --subtle: #777;
+        --border: #eee;
+        --border-strong: #ddd;
+        --link: #006CFF;
+        --tag-bg: #eee;
+        --button-bg: #fff;
+        --button-primary-bg: #333;
+    }
+    @media (prefers-color-scheme: dark) {
+        :root:not([data-theme]) {
+            color-scheme: dark;
+            --page-bg: #111315;
+            --surface-bg: #1d2126;
+            --text: #e8eaed;
+            --muted: #aeb4bd;
+            --subtle: #9aa2ad;
+            --border: #30353d;
+            --border-strong: #454c56;
+            --link: #79b8ff;
+            --tag-bg: #2a3038;
+            --button-bg: #1d2126;
+            --button-primary-bg: #e8eaed;
+        }
+    }
+    html[data-theme="dark"] {
+        color-scheme: dark;
+        --page-bg: #111315;
+        --surface-bg: #1d2126;
+        --text: #e8eaed;
+        --muted: #aeb4bd;
+        --subtle: #9aa2ad;
+        --border: #30353d;
+        --border-strong: #454c56;
+        --link: #79b8ff;
+        --tag-bg: #2a3038;
+        --button-bg: #1d2126;
+        --button-primary-bg: #e8eaed;
+    }
+    html[data-theme="light"] {
+        color-scheme: light;
+        --page-bg: #fff;
+        --surface-bg: #f4f4f4;
+        --text: #222;
+        --muted: #666;
+        --subtle: #777;
+        --border: #eee;
+        --border-strong: #ddd;
+        --link: #006CFF;
+        --tag-bg: #eee;
+        --button-bg: #fff;
+        --button-primary-bg: #333;
+    }
+    body { background: var(--page-bg); font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif; max-width: 860px; margin: 0 auto; padding: 20px; line-height: 1.7; color: var(--text); }
+    body, h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, dt, dd { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, PingFang SC, Hiragino Sans GB, Microsoft YaHei, sans-serif; }
+    code, pre, kbd, samp { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    h1 { border-bottom: 2px solid var(--border-strong); padding-bottom: 10px; }
+    article > h1 { font-size: 2em; line-height: 1.3; margin-bottom: 12px; }
+    .post-list { list-style: none; padding: 0; }
+    .post-list li { margin: 15px 0; }
+    .post-list a { text-decoration: none; color: var(--text); font-size: 18px; }
+    .post-list a:hover { color: var(--link); }
+    .date { color: var(--muted); font-size: 14px; margin-right: 10px; }
+    .tags { margin-top: 8px; }
+    .tag { background: var(--tag-bg); padding: 2px 8px; border-radius: 3px; font-size: 12px; margin-right: 5px; display: inline-block; }
+    nav { margin-bottom: 18px; border-bottom: 1px solid var(--border); padding-bottom: 15px; }
+    nav a { margin-right: 20px; text-decoration: none; color: var(--text); font-size: 16px; }
+    nav a:hover { color: var(--link); }
+    .language-switcher { display: flex; align-items: center; gap: 10px; margin: -8px 0 26px; }
+    .language-switcher a { display: inline-block; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: 999px; color: var(--muted); text-decoration: none; font-size: 14px; }
+    .language-switcher a.active { background: var(--link); border-color: var(--link); color: #fff; }
+    .content { line-height: 1.8; }
+    .content code { background: var(--surface-bg); padding: 2px 5px; border-radius: 3px; }
+    .content pre { background: var(--surface-bg); padding: 15px; overflow-x: auto; border-radius: 5px; }
+    .content pre code { background: none; padding: 0; border-radius: 0; }
+    .content img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+    .content td img { min-width: 72px; margin: 6px auto; }
+    .content .code-snippet__fix {
+        margin: 0 0 1.5em;
+    }
+    .content .code-snippet__fix .code-snippet__line-index {
+        display: none !important;
+    }
+    .meta { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+    .meta-separator { margin: 0 6px; color: var(--subtle); }
+    .site-stats { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 28px 0 8px; padding-top: 12px; border-top: 1px solid var(--border); color: var(--subtle); font-size: 12px; }
+    a { color: var(--link); }
+    .hero { padding: 12px 0 24px; }
+    .hero h1 { border-bottom: 2px solid #333; }
+    .eyebrow { color: var(--muted); font-size: 12px; letter-spacing: .12em; margin: 0 0 8px; }
+    .hero-tagline { font-size: 18px; margin: 12px 0 8px; }
+    .hero-copy { color: var(--muted); margin: 0 0 14px; }
+    .hero-actions { margin: 14px 0 4px; }
+    .button { display: inline-block; margin-right: 12px; border: 1px solid var(--border-strong); border-radius: 3px; padding: 4px 10px; text-decoration: none; color: var(--text); background: var(--button-bg); font-size: 14px; }
+    .button-primary { background: var(--button-primary-bg); border-color: var(--button-primary-bg); color: var(--page-bg); }
+    .hero-banner { position: relative; display: flex; flex-direction: column; gap: 2px; margin: 18px 0 0; padding: 14px 44px 14px 16px; border: 1px solid var(--border-strong); border-left: 4px solid var(--link); border-radius: 4px; background: var(--surface-bg); color: var(--text); text-decoration: none; }
+    .hero-banner:hover { border-color: var(--link); }
+    .hero-banner-label { color: var(--muted); font-size: 12px; letter-spacing: .12em; }
+    .hero-banner strong { font-size: 17px; line-height: 1.5; }
+    .hero-banner small { color: var(--muted); font-size: 13px; }
+    .hero-banner-arrow { position: absolute; right: 16px; top: 50%; transform: translateY(-50%); color: var(--link); font-size: 20px; }
+    .favorites > blockquote { margin: 0 0 18px; padding: 10px 16px; border-left: 4px solid var(--link); background: var(--surface-bg); color: var(--muted); }
+    .favorites > blockquote p { margin: 0; }
+    .favorites-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; border: 0; }
+    .favorites-nav a { margin: 0; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 14px; color: var(--text); text-decoration: none; }
+    .favorites-nav a:hover { border-color: var(--link); color: var(--link); }
+    .favorites h2 { margin-top: 36px; padding-bottom: 6px; border-bottom: 1px solid var(--border); scroll-margin-top: 16px; }
+    .favorites table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: 15px; }
+    .favorites th, .favorites td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+    .favorites th { color: var(--muted); font-size: 13px; font-weight: 600; background: var(--surface-bg); }
+    .favorites td:first-child { white-space: nowrap; }
+    .favorites tbody tr:hover { background: var(--surface-bg); }
+    .archive-summary { color: var(--muted); font-size: 14px; margin: -4px 0 12px; }
+    .year-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 8px; padding: 0; border: 0; }
+    .year-nav a { margin: 0; padding: 3px 10px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 14px; color: var(--text); text-decoration: none; }
+    .year-nav a:hover { border-color: var(--link); color: var(--link); }
+    .year-nav span { color: var(--muted); font-size: 12px; }
+    .year-heading { display: flex; align-items: baseline; gap: 10px; margin: 32px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--border); scroll-margin-top: 16px; }
+    .year-heading span { color: var(--muted); font-size: 14px; font-weight: 400; }
+    .not-found { padding: 12px 0 24px; }
+    .not-found-en { color: var(--muted); }
+    .not-found .button { margin-bottom: 10px; }
+    .theme-toggle { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border-strong); border-radius: 999px; background: var(--button-bg); color: var(--text); cursor: pointer; font: inherit; font-size: 16px; }
+    .theme-toggle:hover { border-color: var(--link); color: var(--link); }
+    .la-theme-widget { margin: 12px 0 20px; min-height: 24px; color: var(--text); }
+    .identity-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 16px 0; }
+    .identity-grid div { display: flex; flex-direction: column; }
+    .identity-grid strong { font-size: 15px; }
+    .identity-grid span, .topic-card span, .featured-list small { color: var(--muted); font-size: 13px; }
+    .section-block { padding-top: 28px; }
+    .section-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .section-heading h2 { margin: 0; }
+    .section-heading a { font-size: 14px; }
+    .topic-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .topic-card { display: block; padding: 14px; border: 1px solid var(--border); text-decoration: none; color: var(--text); }
+    .topic-card:hover { border-color: var(--border-strong); }
+    .topic-card strong { display: block; margin: 4px 0; font-size: 17px; }
+    .topic-index, .featured-list > a > span { color: var(--muted) !important; font-size: 12px !important; }
+    .featured-list { border-top: 1px solid var(--border); }
+    .featured-list > a { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid var(--border); text-decoration: none; color: var(--text); }
+    .featured-list div { display: flex; flex-direction: column; }
+    .latest-block { max-width: 860px; }
+    @media (max-width: 680px) {
+        .content td img { width: 72px; }
+        body { padding: 16px; }
+        nav a { display: inline-block; margin-right: 12px; margin-bottom: 8px; }
+        .identity-grid { grid-template-columns: repeat(2, 1fr); }
+        .topic-grid { grid-template-columns: 1fr; }
+        .favorites table { display: block; overflow-x: auto; }
+        .favorites td:first-child { white-space: normal; }
+    }
+</style>
+
+</head>
+<body>
+    <nav>
+  <a href="/en/">Home</a>
+  <a href="/en/start-here/">Start Here</a>
+  <a href="/en/career/">Portfolio</a>
+  <a href="/en/tag/ai/">AI Agent</a>
+  <a href="/en/tag/docker/">Self-hosting</a>
+  <a href="/en/tag/%e8%bf%90%e7%bb%b4/">Engineering</a>
+  <a href="/en/post/">Archive</a>
+  <a href="/en/tags/">Tags</a>
+  <a href="/en/about/">About</a>
+  <a href="https://github.com/margrop" target="_blank" rel="noopener">GitHub</a>
+  <a href="https://x.com/MargropMe" target="_blank" rel="noopener me">X</a>
+</nav>
+
+    <div class="language-switcher">
+  <button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle dark mode" aria-pressed="false">🌙</button>
+
+  
+  
+    <a href="/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/" class="">中文</a>
+  
+    <a href="/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/" class="active">English</a>
+  
+  
+</div>
+
+    
+    <article>
+        <h1>Why Does a &#39;35B&#39; Model Weigh 56.8B? Qwen4-35B-A3B Day-1 Deep Dive: 20.5B Engram SSD Offload, Naive MLX 4-bit Collapse &amp; 3-OS Auto-Config Scripts</h1>
+        <div class="meta">
+            Published: 2026-12-05
+            <span class="meta-separator">·</span>
+            <span>Views <span data-page-view-count>--</span></span>
+        </div>
+        
+<div class="tags">
+    
+    <a href="/en/tag/ai/"><span class="tag">AI</span></a>
+    
+    <a href="/en/tag/%E5%A4%A7%E6%A8%A1%E5%9E%8B/"><span class="tag">LLM</span></a>
+    
+    <a href="/en/tag/llm/"><span class="tag">LLM</span></a>
+    
+    <a href="/en/tag/qwen/"><span class="tag">Qwen</span></a>
+    
+    <a href="/en/tag/qwen4/"><span class="tag">Qwen4</span></a>
+    
+    <a href="/en/tag/moe/"><span class="tag">MoE</span></a>
+    
+    <a href="/en/tag/ai-agent/"><span class="tag">AI Agent</span></a>
+    
+    <a href="/en/tag/%E6%9C%AC%E5%9C%B0%E5%A4%A7%E6%A8%A1%E5%9E%8B/"><span class="tag">本地大模型</span></a>
+    
+    <a href="/en/tag/local-llm/"><span class="tag">Local LLM</span></a>
+    
+    <a href="/en/tag/benchmark/"><span class="tag">Benchmark</span></a>
+    
+    <a href="/en/tag/%E6%9E%B6%E6%9E%84/"><span class="tag">Architecture</span></a>
+    
+    <a href="/en/tag/architecture/"><span class="tag">Architecture</span></a>
+    
+    <a href="/en/tag/%E6%95%85%E9%9A%9C%E6%8E%92%E6%9F%A5/"><span class="tag">Troubleshooting</span></a>
+    
+    <a href="/en/tag/troubleshooting/"><span class="tag">Troubleshooting</span></a>
+    
+    <a href="/en/tag/%E9%81%BF%E5%9D%91%E6%8C%87%E5%8D%97/"><span class="tag">Pitfall Guide</span></a>
+    
+    <a href="/en/tag/%E6%B7%B1%E5%BA%A6%E8%AF%84%E6%B5%8B/"><span class="tag">深度评测</span></a>
+    
+    <a href="/en/tag/%E8%87%AA%E5%8A%A8%E5%8C%96/"><span class="tag">Automation</span></a>
+    
+    <a href="/en/tag/automation/"><span class="tag">Automation</span></a>
+    
+    <a href="/en/tag/windows-11/"><span class="tag">Windows 11</span></a>
+    
+    <a href="/en/tag/ubuntu-26.04/"><span class="tag">Ubuntu 26.04</span></a>
+    
+    <a href="/en/tag/macos-27/"><span class="tag">macOS 27</span></a>
+    
+</div>
+
+
+        <div class="content">
+            <p><strong>Let&rsquo;s start with a blunt warning from Day-1 local testing: released on December 4, 2026 under Apache 2.0, Alibaba&rsquo;s <code>Qwen4-35B-A3B</code> might be the easiest model name in 2026 to miscalculate your VRAM budget on.</strong> Glance at <code>35B-A3B</code> and the back-of-the-envelope math feels effortless: 35 billion total parameters, ~3 billion active per token (~3.8B), so a 4-bit quant should sit comfortably around 20 GB and glide straight onto a 24GB RTX 4090 or 24GB Apple Silicon MacBook.</p>
+<p>Then you open the Hugging Face model card—or run <code>ollama run qwen4</code>—and reality hits like a brick. Ollama&rsquo;s default <code>qwen4:35b-a3b</code> pull clocks in at <strong>36GB–37GB</strong>, and Hugging Face&rsquo;s Safetensors badge reports <strong>57B params (56.8B exact, ~113.7 GB in BF16)</strong>. Treat it like a plain 35B dense or MoE checkpoint on a 24GB machine and you immediately collide with four frustrating Day-1 failures: instant OOM crashes, half-speed decode crawling around 69 tok/s, broken gibberish on Apple Silicon after running a standard <code>mlx_lm.convert -q</code> 4-bit conversion, or infinite repetition loops the moment you toggle thinking off.</p>
+<p>Cross-checking <code>Qwen/Qwen4-35B-A3B</code>&rsquo;s <code>config.json</code>, <code>README-tokenizer.md</code>, the Hugging Face Day-0 engineering post, and Unsloth&rsquo;s 11-dataset KLD evaluation reveals why: <strong>those extra 22.5 billion parameters aren&rsquo;t doing heavy matrix math at all—20.5B of them form a static Layer-2 N-gram lookup dictionary (PLE / Engram) plus a 2B 1-layer Multi-Token Prediction (MTP) drafter.</strong> Once you leave that dictionary on your NVMe SSD or system RAM via memory mapping, 3-bit runs on just <strong>18GB RAM</strong>, 4-bit flies on <strong>24GB GPUs at 131–138 tok/s</strong>, and built-in MTP pushes desktop decode up to <strong>127.7–224.0 tok/s</strong>. Below is the plain-English breakdown using 12 real screenshots and custom Huashu-Design diagrams, everyday analogies an elementary schooler can follow, and zero-dependency automation toolkits for <strong>Windows 11, Ubuntu 26.04, and macOS 27</strong>.</p>
+<p><picture><source media="(max-width: 640px)" type="image/svg+xml" srcset="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/01-cover-en.svg"><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/01-cover-en.webp" alt="Original panoramic overview: Qwen4-35B-A3B 56.8B footprint mystery, Engram SSD offload, and four Day-1 setup traps" width="1440" height="860" fetchpriority="high" decoding="async" style="max-width:100%;height:auto"></picture></p>
+<p>Figure 1: Original panoramic overview summarizing Qwen4-35B-A3B's true parameter split (35B core / 3.8B active + 20.5B Engram + 2B MTP), 1M native context, and the four Day-1 traps covered below.</p>
+<hr />
+<h2>1. Background: Why Qwen4-35B-A3B Broke the Internet—and Broke Local Rigs on Day 1</h2>
+<p>On <strong>December 4, 2026</strong>, following the mid-November debut of closed flagship Qwen4-Max, Alibaba's Qwen Team dropped the first open-weights release of the Qwen4 generation—<strong><code>Qwen4-35B-A3B</code></strong>—under a clean <strong>Apache 2.0 license</strong> across Hugging Face and ModelScope.</p>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/02-realshot-qwen4-hf-model-card.webp" alt="Authentic browser screenshot of Hugging Face Qwen/Qwen4-35B-A3B model card showing 57B params and Apache 2.0" width="1440" height="900" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 2: Authentic screenshot of <code>huggingface.co/Qwen/Qwen4-35B-A3B</code>. Notice the Safetensors metadata on the right: <code>57B params</code> despite the 35B-A3B label.</p>
+<p>On capability per active FLOP, Qwen4-35B-A3B punches miles above its sub-50B weight class:</p>
+<ul>
+  <li><strong>Agentic Coding Leap</strong>: Scores <strong>61.8 on DeepSWE v1.1</strong>—crushing the dense <code>Qwen3.8-27B</code> (42.2) and <code>Inkling2 Mini</code> (48.2), and even beating the larger <code>Qwen3.8-Flash-Next</code> (58.7). It also leads <strong>NL2Repo</strong> at <strong>51.7</strong>;</li>
+  <li><strong>Terminal, Tooling &amp; Science</strong>: Hits <strong>21.2 on Terminal Bench 4.1</strong> (nearly 4x Qwen3.8-27B's 5.6), <strong>57.9 on AutomationBench-AA</strong>, <strong>47.4 on HealthBench Professional</strong>, and <strong>86.9 on GPQA</strong>;</li>
+  <li><strong>Native Multimodality &amp; 1M Context</strong>: Processes text, images, and hour-long video (sampled at 2fps) within a native <strong>1,048,576-token window</strong>, scoring <strong>52.9 on VideoIndex</strong> and <strong>27.8 on Chartography</strong>.</li>
+</ul>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/04-realshot-hf-blog-qwen4.webp" alt="Authentic screenshot of Hugging Face launch blog Welcome Qwen 4: Cutting-edge intelligence on-device" width="1440" height="900" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 3: Authentic screenshot of the Day-0 Hugging Face engineering post (<code>huggingface.co/blog/qwen4</code>) detailing collaborations across transformers, llama.cpp, vLLM, SGLang, and MLX.</p>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/03-realshot-qwen4-official-benchmarks.webp" alt="Official Qwen4-35B-A3B benchmark chart comparing DeepSWE, Terminal Bench, NL2Repo, GPQA, and VideoIndex" width="1440" height="960" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 4: Official 12-benchmark comparison chart from Qwen's model card showing Qwen4-35B-A3B outperforming much heavier baselines across agentic software engineering and multimodal understanding.</p>
+<hr />
+<h2>2. Symptoms: The Four Confusing Failures Local Adopters Hit Immediately</h2>
+<p>Within hours of weights going live, local-LLM forums and issue trackers lit up with four recurring failure reports:</p>
+<ul>
+  <li><strong>Symptom 1 · Instant OOM on 24GB GPUs and 24GB Macs</strong><br />
+  Expecting a ~19 GB footprint, users pulled <code>qwen4</code> on Ollama (36GB–37GB default tag) or loaded raw GGUFs without tensor offloading flags—immediately hitting out-of-memory crashes before generating a single token.</li>
+  <li><strong>Symptom 2 · Half-Speed Decode (~69 tok/s) &amp; Long-Context Slowdowns</strong><br />
+  Even when partial CPU offloading kept the model alive, 24GB GPUs stalled around 69–72 tok/s instead of 130+ tok/s, and Ollama sessions without quantized KV caches degraded sharply as context grew.</li>
+  <li><strong>Symptom 3 · Gibberish After Standard MLX 4-bit Conversion, or Endless Loops in Fast Mode</strong><br />
+  Apple Silicon developers converting the model with plain <code>mlx_lm.convert -q</code> got broken syntax and incoherent answers. Meanwhile, switching to <code>--reasoning off</code> or ultra-low-bit quants triggered infinite repetition loops.</li>
+  <li><strong>Symptom 4 · Tokenizer / <code>tiktoken</code> Errors &amp; MTP Backfiring</strong><br />
+  Older <code>llama.cpp</code> builds rejected the new <code>qwen4_moe</code> graph outright; Python scripts missing <code>tiktoken</code> or <code>trust_remote_code=True</code> misparsed control tokens; and cranking built-in MTP speculative drafting to depth 3 or 4 actually slowed prose generation down.</li>
+</ul>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/07-realshot-ollama-qwen4.webp" alt="Authentic screenshot of Ollama library page for qwen4 showing 36-37GB tag sizes and Agent launch commands" width="1440" height="900" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 5: Authentic screenshot of <code>ollama.com/library/qwen4</code>. Ollama provides one-line launchers for Claude Code and OpenCode, though its default 36GB–37GB tag requires careful VRAM/KV tuning on 24GB hardware.</p>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/08-realshot-openrouter-qwen4.webp" alt="Authentic screenshot of OpenRouter page for qwen/qwen4-35b-a3b showing $0.04 input and $0.30 output pricing per 1M tokens" width="1440" height="900" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 6: Authentic screenshot of <code>openrouter.ai/qwen/qwen4-35b-a3b</code>. If you want a zero-hardware cloud fallback, API pricing starts at $0.04/M input, $0.30/M output, and $0.003/M cache read.</p>
+<hr />
+<h2>3. How It Works (Grade-School Analogies + Exact <code>config.json</code> Blueprint)</h2>
+<p>You don't need graduate linear algebra to understand why Qwen4 behaves this way. Picture a <strong>small 24GB study desk, a heavy encyclopedia on the bookshelf next to you, and a 3-page sticky-note pad</strong>.</p>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/09-analogy-engram-ssd-en.webp" alt="Original everyday analogy diagram explaining Qwen4 Engram SSD offloading, Gated DeltaNet noteboard, and sparse attention" width="1440" height="860" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 7: Original everyday analogy diagram. Why putting the 20.5B trivia dictionary on the NVMe bookshelf frees your 24GB GPU desk for fast reasoning.</p>
+<h3>3.1 256 Specialists, 1 Lead Doctor &amp; 4 Color-Coded Sticky Notes</h3>
+<p>Traditional dense models force every brain cell to fire for every word. Qwen4 works like a <strong>35B-volume specialty clinic staffed by 256 routed specialists plus 1 permanent general practitioner</strong>: for each incoming word, the triage desk wakes up just <strong>8 specialists + 1 shared doctor</strong> (~3.8B active parameters). Meanwhile, every token carries <strong>4 parallel sticky-note streams</strong> (<code>hc_count=4</code>, bottleneck rank 256) mixed via learned gates before and after each block, keeping rich context intact without signal washout.</p>
+<h3>3.2 The 20.5B Ghost Weight: Moving the Encyclopedia Off Your Desk Onto the SSD Shelf</h3>
+<p>Normally, factual trivia ("What is Python's <code>sorted()</code> signature?", common 2- and 3-word idioms) hogs precious neural weights inside expensive GPU VRAM—like dumping a 200-pound encyclopedia straight onto your tiny study desk until it collapses.</p>
+<p>Qwen4 isolates that memorized trivia inside <strong>Layer 2's 20.5B Per-Layer N-gram Embedding (PLE / Engram) table</strong> holding 10,000,000 bigram/trigram entries. For every token, the model reads <strong>just 16 rows</strong> (8 bigram lookups + 8 trigram lookups) and blends them with a tiny kernel-4 convolution. Because it is a read-only lookup table rather than heavy matrix multiplication, leaving it on your <strong>NVMe SSD or system RAM</strong> via <code>--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU</code> cuts active RAM/VRAM usage by <strong>over 30%</strong>.</p>
+<h3>3.3 Remembering 1 Million Tokens Without Exploding KV Memory</h3>
+<p>Instead of scanning all 1,048,576 prior tokens at every layer, Qwen4's <strong>40 decoder layers</strong> repeat a 4-layer cycle ten times (<code>10 × (3 × Gated DeltaNet + 1 × Qwen Sparse Attention)</code>):</p>
+<ul>
+  <li><strong>Layers 1–3 (Gated DeltaNet Linear Attention)</strong>: Act like a <strong>fixed-size pocket whiteboard</strong> (32 V heads, 16 QK heads, <code>head_dim=128</code>), updating state in constant memory no matter how long the conversation grows;</li>
+  <li><strong>Layer 4 (Qwen Sparse Attention)</strong>: Acts like a <strong>smart table-of-contents indexer</strong> grouping tokens in chunks of 4 (4Q:1K MQA indexer) and cherry-picking at most <strong>512 blocks (2,048 tokens)</strong> for crisp, exact long-range recall.</li>
+</ul>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/10-architecture-40layers-en.webp" alt="Technical architecture blueprint strictly matching Qwen4-35B-A3B config.json across 40 decoder layers" width="1440" height="860" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 8: Exact 40-layer blueprint verified against Hugging Face <code>config.json</code>, including the 27-layer ViT vision encoder, 4 residual streams, Layer-2 PLE, 10× hybrid blocks, and 1-layer MTP head.</p>
+<h3>3.4 Built-In 2B MTP: A Two-Word Draft Aide (Just Don't Get Greedy)</h3>
+<p>Every Qwen4 GGUF already embeds a <strong>1-layer, ~2B Multi-Token Prediction (MTP)</strong> drafter (0.49–1.72 GB, no separate <code>-md</code> file needed). Like an assistant drafting the next two words for the boss to rubber-stamp in one pass, setting <code>--spec-type draft-mtp --spec-draft-n-max 2</code> accelerates decode by <strong>1.3x–1.4x</strong> (Mac M5 Max jumps from 91.2 to <strong>127.7 tok/s</strong> on code; RTX 5090 jumps from 174.9 to <strong>224.0 tok/s</strong>). Crank depth to 3 or 4, however, and rejected drafts drag prose speed down.</p>
+<hr />
+<h2>4. Root Cause Analysis &amp; Verified Quantization Benchmarks</h2>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/05-realshot-unsloth-qwen4-docs.webp" alt="Authentic screenshot of Unsloth Qwen4 documentation showing Engram SSD offload and 18GB minimum RAM guidance" width="1440" height="900" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 9: Authentic screenshot of Unsloth's Qwen4 guide (<code>unsloth.ai/docs/models/qwen4</code>) documenting SSD Engram offloading and hardware memory tiers.</p>
+<h3>Root Cause 1: Missing SSD Engram Flags &amp; Cold MoE PCIe Thrashing</h3>
+<p>In <code>unsloth/Qwen4-35B-A3B-GGUF</code>, the final split shard isolates the Engram lookup table. Without <code>mmap</code> + <code>lazy-mode</code> + <code>-ot per_layer_token_embd=CPU</code>, runtimes try to force 11.5–21.8 GB of static trivia into scarce VRAM. Worse, when the model spills across PCIe onto system RAM without <code>--moe-cache-mib</code>, routed experts thrash across the bus—halving 24GB GPU decode from <strong>131–138 tok/s</strong> down to <strong>69–72 tok/s</strong>. On Ollama, missing <code>OLLAMA_FLASH_ATTENTION=1</code> and <code>OLLAMA_KV_CACHE_TYPE=q4_0</code> causes uncompressed KV bloat over long contexts.</p>
+<table>
+  <thead>
+    <tr>
+      <th>Quant (Unsloth Dynamic v3.1)</th>
+      <th>Engram Table</th>
+      <th>Total Download</th>
+      <th>Active Size w/ Engram on SSD</th>
+      <th>Mean KLD (Lower=Better)</th>
+      <th>300-Task Accuracy (BF16: 95.3%)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>UD-IQ2_XXS</code> (12GB Tight)</td>
+      <td>IQ4_NL / 11.5 GB</td>
+      <td>23.4 GB</td>
+      <td><strong>11.9 GB</strong></td>
+      <td>0.1935</td>
+      <td>93.6% (-1.8%)</td>
+    </tr>
+    <tr>
+      <td><code>UD-IQ3_XXS</code> (18GB Laptop)</td>
+      <td>IQ4_NL / 11.5 GB</td>
+      <td>28.7 GB</td>
+      <td><strong>17.2 GB</strong></td>
+      <td>0.0760</td>
+      <td>94.8% (-0.5%)</td>
+    </tr>
+    <tr>
+      <td><code>UD-Q3_K_XL</code> (16–18GB GPU)</td>
+      <td>IQ4_NL / 11.5 GB</td>
+      <td>30.9 GB</td>
+      <td><strong>19.4 GB</strong></td>
+      <td>0.0569</td>
+      <td>94.0% (-1.3%)</td>
+    </tr>
+    <tr>
+      <td><code>UD-IQ4_XS</code> (24GB Pick)</td>
+      <td>IQ4_NL / 11.5 GB</td>
+      <td>32.0 GB</td>
+      <td><strong>20.5 GB</strong></td>
+      <td>0.0532</td>
+      <td><strong>95.2% (-0.1%)</strong></td>
+    </tr>
+    <tr>
+      <td><code>UD-Q4_K_XL</code> (32GB+ Sweet Spot)</td>
+      <td>IQ4_NL / 11.5 GB</td>
+      <td>36.2 GB</td>
+      <td><strong>24.7 GB</strong></td>
+      <td><strong>0.0375</strong></td>
+      <td><strong>95.0% (-0.3%)</strong></td>
+    </tr>
+    <tr>
+      <td><code>UD-Q8_K_XL</code> (Reference)</td>
+      <td>Q8_0 / 21.8 GB</td>
+      <td>62.3 GB</td>
+      <td><strong>40.5 GB</strong></td>
+      <td>0.0171</td>
+      <td>94.8% (-0.5%)</td>
+    </tr>
+  </tbody>
+</table>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/06-realshot-unsloth-gguf-repo.webp" alt="Authentic screenshot of Hugging Face unsloth/Qwen4-35B-A3B-GGUF showing split quants and engram directory" width="1440" height="900" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 10: Authentic screenshot of <code>huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/tree/main</code>. Because the Engram table lives in its own shard (and <code>engram/</code> directory), you can even pair <code>UD-Q4_K_XL</code> with a higher-precision <code>Q8_0</code> Engram via <code>--ple</code> to cut KLD by another ~6%.</p>
+<h3>Root Cause 2: Why Naive MLX 4-bit Conversion Collapses (7.7x Worse KLD)</h3>
+<p>Qwen4 combines hyper-connection gates, Gated DeltaNet recurrences, and 256 sparse MoE routers—components that break catastrophically under uniform 4-bit compression. Unsloth's benchmark proves the gap:</p>
+<ul>
+  <li><strong>Naive <code>mlx_lm.convert -q</code> 4-bit (31.3 GB)</strong>: Mean KLD spikes to <strong>0.3356</strong>, Top-1 token agreement drops to <strong>79.44%</strong>, and Perplexity jumps <strong>+21.04%</strong>;</li>
+  <li><strong>Unsloth Dynamic MLX 4-bit (<code>unsloth/Qwen4-35B-A3B-MLX-4bit</code>, 34.0 GB)</strong>: Keeps routers in BF16, critical layers in 8-bit, and down-projections in 5-bit—slashing Mean KLD by <strong>87% to 0.0432</strong> (92.80% Top-1 agreement, +3.94% PPL) while delivering 3,977 tok/s prefill and 69–75 tok/s decode on a MacBook Pro M5 Max.</li>
+</ul>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/11-quant-hardware-matrix-en.webp" alt="Original quantization drift and hardware tier selector comparing naive MLX KLD collapse, MTP speedup, and 12GB-32GB+ tiers" width="1440" height="860" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 11: Original quantization drift &amp; hardware tier matrix. Highlights why naive MLX 4-bit fails and maps each RAM/VRAM budget to its optimal Qwen4 quant.</p>
+<h3>Root Cause 3: Tokenizer Mismatches, Sampling Drift &amp; Conservative Video Defaults</h3>
+<p>Three software pitfalls trip up custom pipelines: (1) Qwen4's reference <code>encoding_qwen4.py</code> requires <code>tiktoken</code> and <code>trust_remote_code=True</code> to distinguish literal <code>&lt;think&gt;</code> text from protocol ID <code>248068</code>; (2) Thinking mode (<code>reasoning_effort="high"</code> default) expects <code>temperature=1.0, top_p=0.95, presence_penalty=0.0</code>, whereas Non-Thinking mode (<code>--reasoning off</code>) and ultra-low quants (<code>UD-IQ1_S</code> to <code>UD-IQ2_XXS</code>) require <code>temperature=0.7, top_p=0.80, presence_penalty=1.5</code> (plus <code>min_p=0.01</code> on tiny quants) to prevent infinite loops; and (3) hour-long video understanding requires overriding <code>video_preprocessor_config.json</code>'s <code>longest_edge</code> to <code>469762048</code> (~224K video tokens).</p>
+<hr />
+<h2>5. Complete Fix: Triage Matrix + Zero-Dependency 3-OS Toolkits + Agent Automation</h2>
+<p><img src="/post-images/qwen4-35b-a3b-engram-offload-and-local-setup-guide/12-day1-traps-matrix-en.svg" alt="Original vector troubleshooting matrix mapping Day-1 Qwen4 symptoms to root causes and exact CLI fixes" width="1440" height="800" loading="lazy" decoding="async" style="max-width:100%;height:auto"></p>
+<p>Figure 12: Original vector troubleshooting matrix linking all four Day-1 symptoms directly to their verified fixes.</p>
+<h3>5.1 Zero-Dependency Diagnostic &amp; Auto-Config Scripts (Windows 11 / Ubuntu 26.04 / macOS 27)</h3>
+<p>To eliminate manual flag typos and hardware guesswork without relying on any third-party tools or cloud services, the toolkits below run natively on each OS to:</p>
+<ul>
+  <li>Classify your exact RAM/VRAM/Unified Memory tier and check whether target disk free space clears the 45 GB safety line;</li>
+  <li>Audit <code>llama-server</code>, <code>ollama</code>, <code>tiktoken</code>, missing Ollama KV compression vars (<code>OLLAMA_FLASH_ATTENTION=1</code> / <code>OLLAMA_KV_CACHE_TYPE=q4_0</code>), and stale non-local <code>OPENAI_BASE_URL</code> overrides;</li>
+  <li>Generate ready-to-run Thinking &amp; Fast launchers under <code>~/.qwen4-local/</code> with Engram SSD offload, <code>--spec-draft-n-max 2</code>, <code>--moe-cache-mib 4096</code>, and anti-loop guards, plus <code>qwen4-sampling-presets.json</code>;</li>
+  <li>Sanitize every output (zero hostnames or non-loopback IPs) and support both Human Interactive Mode and AI Agent <code>--auto --json</code> automation.</li>
+</ul>
+<h4>1. Windows 11 Toolkit (Native PowerShell 5.1 / 7+: <code>qwen4_local_toolkit_windows11.ps1</code>)</h4>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-powershell" data-lang="powershell"><span style="display:flex;"><span><span style="color:#960050;background-color:#1e0010">﻿</span><span style="color:#75715e"># ==============================================================================</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Qwen4-35B-A3B Local Diagnostic, Engram Offload &amp; Auto-Config — Windows 11</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Zero third-party dependencies (native PowerShell 5.1 / 7+ only)</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Privacy Guard: Never emits hostnames, full non-loopback IPs, or raw API keys.</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Modes:</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#   Human Interactive: powershell -ExecutionPolicy Bypass -File .\qwen4_local_toolkit_windows11.ps1</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#   Agent Automated:   powershell -ExecutionPolicy Bypass -File .\qwen4_local_toolkit_windows11.ps1 -Auto -Json -Apply -ScaffoldAgent -Target .</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># ==============================================================================</span>
+</span></span><span style="display:flex;"><span>[CmdletBinding()]
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">param</span>(
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">switch</span>]$Auto,
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">switch</span>]$Json,
+</span></span><span style="display:flex;"><span>    [ValidateSet(<span style="color:#e6db74">&#34;thinking&#34;</span>, <span style="color:#e6db74">&#34;fast&#34;</span>)][<span style="color:#66d9ef">string</span>]$Mode = <span style="color:#e6db74">&#34;thinking&#34;</span>,
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">switch</span>]$Apply,
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">switch</span>]$ApplyOllama,
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">switch</span>]$ScaffoldAgent,
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">string</span>]$Target = <span style="color:#e6db74">&#34;.&#34;</span>
+</span></span><span style="display:flex;"><span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$ErrorActionPreference = <span style="color:#e6db74">&#34;Stop&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 1. Hardware &amp; Storage Detection (Sanitized — no hostname or raw IP)</span>
+</span></span><span style="display:flex;"><span>$cs = Get-CimInstance -ClassName Win32_ComputerSystem
+</span></span><span style="display:flex;"><span>$totalRamGB = [<span style="color:#66d9ef">math</span>]::Round($cs.TotalPhysicalMemory / <span style="color:#ae81ff">1</span>GB, <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$gpuName = <span style="color:#e6db74">&#34;none&#34;</span>
+</span></span><span style="display:flex;"><span>$vramGB = <span style="color:#ae81ff">0.0</span>
+</span></span><span style="display:flex;"><span>$nvidiaSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($nvidiaSmi) {
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">try</span> {
+</span></span><span style="display:flex;"><span>        $smiOut = (&amp; nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits <span style="color:#ae81ff">2</span>&gt;$null | Select-Object -First <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> ($smiOut) {
+</span></span><span style="display:flex;"><span>            $parts = $smiOut -split <span style="color:#e6db74">&#34;,&#34;</span>
+</span></span><span style="display:flex;"><span>            $gpuName = $parts[<span style="color:#ae81ff">0</span>].Trim()
+</span></span><span style="display:flex;"><span>            $vramGB = [<span style="color:#66d9ef">math</span>]::Round(([<span style="color:#66d9ef">double</span>]$parts[<span style="color:#ae81ff">1</span>].Trim()) / <span style="color:#ae81ff">1024</span>, <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>        }
+</span></span><span style="display:flex;"><span>    } <span style="color:#66d9ef">catch</span> {}
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($vramGB <span style="color:#f92672">-eq</span> <span style="color:#ae81ff">0</span>) {
+</span></span><span style="display:flex;"><span>    $vc = Get-CimInstance -ClassName Win32_VideoController | Sort-Object AdapterRAM -Descending | Select-Object -First <span style="color:#ae81ff">1</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> ($vc) {
+</span></span><span style="display:flex;"><span>        $gpuName = $vc.Name
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> ($vc.AdapterRAM <span style="color:#f92672">-gt</span> <span style="color:#ae81ff">0</span>) {
+</span></span><span style="display:flex;"><span>            $vramGB = [<span style="color:#66d9ef">math</span>]::Round($vc.AdapterRAM / <span style="color:#ae81ff">1</span>GB, <span style="color:#ae81ff">1</span>)
+</span></span><span style="display:flex;"><span>        }
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$targetResolved = (Resolve-Path -Path $Target -ErrorAction SilentlyContinue)
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $targetResolved) { $targetResolved = Get-Location }
+</span></span><span style="display:flex;"><span>$driveLetter = ($targetResolved.Path.Substring(<span style="color:#ae81ff">0</span>, <span style="color:#ae81ff">1</span>))
+</span></span><span style="display:flex;"><span>$psDrive = Get-PSDrive -Name $driveLetter -ErrorAction SilentlyContinue
+</span></span><span style="display:flex;"><span>$freeDiskGB = <span style="color:#66d9ef">if</span> ($psDrive) { [<span style="color:#66d9ef">math</span>]::Round($psDrive.Free / <span style="color:#ae81ff">1</span>GB, <span style="color:#ae81ff">1</span>) } <span style="color:#66d9ef">else</span> { <span style="color:#ae81ff">0.0</span> }
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Combined budget estimation for Engram SSD offload (24GB VRAM or RAM+VRAM pool)</span>
+</span></span><span style="display:flex;"><span>$effectiveBudgetGB = <span style="color:#66d9ef">if</span> ($vramGB <span style="color:#f92672">-ge</span> <span style="color:#ae81ff">12</span>) { $vramGB } <span style="color:#66d9ef">else</span> { [<span style="color:#66d9ef">math</span>]::Round($totalRamGB * <span style="color:#ae81ff">0.75</span> + $vramGB, <span style="color:#ae81ff">1</span>) }
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($effectiveBudgetGB <span style="color:#f92672">-ge</span> <span style="color:#ae81ff">32</span>) {
+</span></span><span style="display:flex;"><span>    $tier = <span style="color:#e6db74">&#34;Tier-A (32GB+)&#34;</span>
+</span></span><span style="display:flex;"><span>    $recQuant = <span style="color:#e6db74">&#34;UD-Q4_K_XL&#34;</span>
+</span></span><span style="display:flex;"><span>    $activeFootprintGB = <span style="color:#ae81ff">24.7</span>
+</span></span><span style="display:flex;"><span>    $downloadGB = <span style="color:#ae81ff">36.2</span>
+</span></span><span style="display:flex;"><span>    $needSmallQuantGuard = $false
+</span></span><span style="display:flex;"><span>} <span style="color:#66d9ef">elseif</span> ($effectiveBudgetGB <span style="color:#f92672">-ge</span> <span style="color:#ae81ff">22</span>) {
+</span></span><span style="display:flex;"><span>    $tier = <span style="color:#e6db74">&#34;Tier-B (24GB)&#34;</span>
+</span></span><span style="display:flex;"><span>    $recQuant = <span style="color:#e6db74">&#34;UD-IQ4_XS&#34;</span>
+</span></span><span style="display:flex;"><span>    $activeFootprintGB = <span style="color:#ae81ff">20.5</span>
+</span></span><span style="display:flex;"><span>    $downloadGB = <span style="color:#ae81ff">32.0</span>
+</span></span><span style="display:flex;"><span>    $needSmallQuantGuard = $false
+</span></span><span style="display:flex;"><span>} <span style="color:#66d9ef">elseif</span> ($effectiveBudgetGB <span style="color:#f92672">-ge</span> <span style="color:#ae81ff">16</span>) {
+</span></span><span style="display:flex;"><span>    $tier = <span style="color:#e6db74">&#34;Tier-C (16-18GB)&#34;</span>
+</span></span><span style="display:flex;"><span>    $recQuant = <span style="color:#e6db74">&#34;UD-Q3_K_XL&#34;</span>
+</span></span><span style="display:flex;"><span>    $activeFootprintGB = <span style="color:#ae81ff">19.4</span>
+</span></span><span style="display:flex;"><span>    $downloadGB = <span style="color:#ae81ff">30.9</span>
+</span></span><span style="display:flex;"><span>    $needSmallQuantGuard = $false
+</span></span><span style="display:flex;"><span>} <span style="color:#66d9ef">else</span> {
+</span></span><span style="display:flex;"><span>    $tier = <span style="color:#e6db74">&#34;Tier-D (12GB-Tight)&#34;</span>
+</span></span><span style="display:flex;"><span>    $recQuant = <span style="color:#e6db74">&#34;UD-IQ2_XXS&#34;</span>
+</span></span><span style="display:flex;"><span>    $activeFootprintGB = <span style="color:#ae81ff">11.9</span>
+</span></span><span style="display:flex;"><span>    $downloadGB = <span style="color:#ae81ff">23.4</span>
+</span></span><span style="display:flex;"><span>    $needSmallQuantGuard = $true
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$diskSpaceWarning = ($freeDiskGB <span style="color:#f92672">-lt</span> <span style="color:#ae81ff">45.0</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 2. Local Runtime &amp; Day-1 Trap Scan</span>
+</span></span><span style="display:flex;"><span>$llamaServerCmd = Get-Command llama-server -ErrorAction SilentlyContinue
+</span></span><span style="display:flex;"><span>$ollamaCmd = Get-Command ollama -ErrorAction SilentlyContinue
+</span></span><span style="display:flex;"><span>$pythonCmd = Get-Command python -ErrorAction SilentlyContinue
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$tiktokenInstalled = $false
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($pythonCmd) {
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">try</span> {
+</span></span><span style="display:flex;"><span>        &amp; python -c <span style="color:#e6db74">&#34;import tiktoken&#34;</span> <span style="color:#ae81ff">2</span>&gt;$null
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> ($LASTEXITCODE <span style="color:#f92672">-eq</span> <span style="color:#ae81ff">0</span>) { $tiktokenInstalled = $true }
+</span></span><span style="display:flex;"><span>    } <span style="color:#66d9ef">catch</span> {}
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$ollamaFlashAttn = [<span style="color:#66d9ef">Environment</span>]::GetEnvironmentVariable(<span style="color:#e6db74">&#34;OLLAMA_FLASH_ATTENTION&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $ollamaFlashAttn) { $ollamaFlashAttn = $env:OLLAMA_FLASH_ATTENTION }
+</span></span><span style="display:flex;"><span>$ollamaKvType = [<span style="color:#66d9ef">Environment</span>]::GetEnvironmentVariable(<span style="color:#e6db74">&#34;OLLAMA_KV_CACHE_TYPE&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $ollamaKvType) { $ollamaKvType = $env:OLLAMA_KV_CACHE_TYPE }
+</span></span><span style="display:flex;"><span>$moeCacheMib = [<span style="color:#66d9ef">Environment</span>]::GetEnvironmentVariable(<span style="color:#e6db74">&#34;LLAMA_ARG_MOE_CACHE_MIB&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $moeCacheMib) { $moeCacheMib = $env:LLAMA_ARG_MOE_CACHE_MIB }
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$ollamaKvBloatTrap = ($null <span style="color:#f92672">-ne</span> $ollamaCmd) <span style="color:#f92672">-and</span> (($ollamaFlashAttn <span style="color:#f92672">-ne</span> <span style="color:#e6db74">&#34;1&#34;</span>) <span style="color:#f92672">-or</span> ([<span style="color:#66d9ef">string</span>]::IsNullOrWhiteSpace($ollamaKvType)))
+</span></span><span style="display:flex;"><span>$staleBaseUrlTrap = (<span style="color:#f92672">-not</span> [<span style="color:#66d9ef">string</span>]::IsNullOrWhiteSpace($env:OPENAI_BASE_URL)) <span style="color:#f92672">-and</span> ($env:OPENAI_BASE_URL <span style="color:#f92672">-notmatch</span> <span style="color:#e6db74">&#34;localhost&#34;</span>)
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 3. Interactive Human Prompt if not -Auto</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $Auto) {
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;=== Qwen4-35B-A3B Windows 11 Local Triage ===&#34;</span> -ForegroundColor Cyan
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;Hardware Tier: </span>$tier<span style="color:#e6db74"> | Recommended Quant: </span>$recQuant<span style="color:#e6db74"> (</span>$activeFootprintGB<span style="color:#e6db74"> GB active / </span>$downloadGB<span style="color:#e6db74"> GB download)&#34;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $Apply) {
+</span></span><span style="display:flex;"><span>        $ansApply = Read-Host <span style="color:#e6db74">&#34;Generate local Qwen4 launcher &amp; sampling presets under ~\.qwen4-local? [Y/n]&#34;</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> ($ansApply <span style="color:#f92672">-eq</span> <span style="color:#e6db74">&#34;&#34;</span> <span style="color:#f92672">-or</span> $ansApply <span style="color:#f92672">-match</span> <span style="color:#e6db74">&#34;^[Yy]&#34;</span>) { $Apply = $true }
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> ($ollamaCmd <span style="color:#f92672">-and</span> <span style="color:#f92672">-not</span> $ApplyOllama) {
+</span></span><span style="display:flex;"><span>        $ansOllama = Read-Host <span style="color:#e6db74">&#34;Persist Ollama FlashAttention + q4_0 KV cache + 4096MiB MoE cache env vars? [y/N]&#34;</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> ($ansOllama <span style="color:#f92672">-match</span> <span style="color:#e6db74">&#34;^[Yy]&#34;</span>) { $ApplyOllama = $true }
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> $ScaffoldAgent) {
+</span></span><span style="display:flex;"><span>        $ansAgent = Read-Host <span style="color:#e6db74">&#34;Scaffold local Qwen4 agent profile in Target directory? [y/N]&#34;</span>
+</span></span><span style="display:flex;"><span>        <span style="color:#66d9ef">if</span> ($ansAgent <span style="color:#f92672">-match</span> <span style="color:#e6db74">&#34;^[Yy]&#34;</span>) { $ScaffoldAgent = $true }
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 4. Apply Launchers &amp; Sampling Presets Safely</span>
+</span></span><span style="display:flex;"><span>$qwenDir = Join-Path $HOME <span style="color:#e6db74">&#34;.qwen4-local&#34;</span>
+</span></span><span style="display:flex;"><span>$launcherCreated = $false
+</span></span><span style="display:flex;"><span>$presetsCreated = $false
+</span></span><span style="display:flex;"><span>$ollamaEnvApplied = $false
+</span></span><span style="display:flex;"><span>$agentScaffolded = $false
+</span></span><span style="display:flex;"><span>$backupFile = <span style="color:#e6db74">&#34;none&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($Apply) {
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> (Test-Path $qwenDir)) { New-Item -ItemType Directory -Path $qwenDir -Force | Out-Null }
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    $minPVal = <span style="color:#66d9ef">if</span> ($needSmallQuantGuard) { <span style="color:#e6db74">&#34;0.01&#34;</span> } <span style="color:#66d9ef">else</span> { <span style="color:#e6db74">&#34;0.0&#34;</span> }
+</span></span><span style="display:flex;"><span>    $moeArg = <span style="color:#66d9ef">if</span> ($vramGB <span style="color:#f92672">-ge</span> <span style="color:#ae81ff">8</span>) { <span style="color:#e6db74">&#34;--moe-cache-mib 4096&#34;</span> } <span style="color:#66d9ef">else</span> { <span style="color:#e6db74">&#34;&#34;</span> }
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    $thinkingScript = <span style="color:#e6db74">@&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74"># Auto-generated Qwen4-35B-A3B Thinking Launcher (Engram SSD Offload + MTP depth=2)
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">`</span>$ErrorActionPreference<span style="color:#e6db74"> = &#34;Stop&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">llama-server -hf &#34;unsloth/Qwen4-35B-A3B-GGUF:</span>$recQuant<span style="color:#e6db74">&#34; ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --host localhost --port 8081 ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --spec-type draft-mtp --spec-draft-n-max 2 ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  </span>$moeArg<span style="color:#e6db74"> -fa on -c 65536 ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --temp 1.0 --top-p 0.95 --top-k 20 --min-p </span>$minPVal<span style="color:#e6db74">
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">&#34;@</span>
+</span></span><span style="display:flex;"><span>    $fastScript = <span style="color:#e6db74">@&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74"># Auto-generated Qwen4-35B-A3B Non-Thinking Fast Launcher (Anti-Loop Sampling)
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">`</span>$ErrorActionPreference<span style="color:#e6db74"> = &#34;Stop&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">llama-server -hf &#34;unsloth/Qwen4-35B-A3B-GGUF:</span>$recQuant<span style="color:#e6db74">&#34; ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --host localhost --port 8081 ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --spec-type draft-mtp --spec-draft-n-max 2 ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --reasoning off </span>$moeArg<span style="color:#e6db74"> -fa on -c 65536 ``
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --temp 0.7 --top-p 0.80 --top-k 20 --min-p </span>$minPVal<span style="color:#e6db74"> --presence-penalty 1.5
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">&#34;@</span>
+</span></span><span style="display:flex;"><span>    $thinkingPath = Join-Path $qwenDir <span style="color:#e6db74">&#34;launch-qwen4-thinking.ps1&#34;</span>
+</span></span><span style="display:flex;"><span>    $fastPath = Join-Path $qwenDir <span style="color:#e6db74">&#34;launch-qwen4-fast.ps1&#34;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> (Test-Path $thinkingPath) {
+</span></span><span style="display:flex;"><span>        $backupFile = <span style="color:#e6db74">&#34;</span>$thinkingPath<span style="color:#e6db74">.bak.</span>$(Get-Date -Format <span style="color:#e6db74">&#39;yyyyMMddHHmmss&#39;</span>)<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>        Copy-Item $thinkingPath $backupFile -Force
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>    Set-Content -Path $thinkingPath -Value $thinkingScript -Encoding UTF8
+</span></span><span style="display:flex;"><span>    Set-Content -Path $fastPath -Value $fastScript -Encoding UTF8
+</span></span><span style="display:flex;"><span>    $launcherCreated = $true
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>    $presetsObj = [<span style="color:#66d9ef">ordered</span>]@{
+</span></span><span style="display:flex;"><span>        model = <span style="color:#e6db74">&#34;unsloth/Qwen4-35B-A3B-GGUF:</span>$recQuant<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>        local_openai_base_url = <span style="color:#e6db74">&#34;http://localhost:8081/v1&#34;</span>
+</span></span><span style="display:flex;"><span>        thinking_mode = [<span style="color:#66d9ef">ordered</span>]@{
+</span></span><span style="display:flex;"><span>            reasoning_effort = <span style="color:#e6db74">&#34;high&#34;</span>
+</span></span><span style="display:flex;"><span>            preserve_thinking = $true
+</span></span><span style="display:flex;"><span>            temperature = <span style="color:#ae81ff">1.0</span>
+</span></span><span style="display:flex;"><span>            top_p = <span style="color:#ae81ff">0.95</span>
+</span></span><span style="display:flex;"><span>            top_k = <span style="color:#ae81ff">20</span>
+</span></span><span style="display:flex;"><span>            min_p = [<span style="color:#66d9ef">double</span>]$minPVal
+</span></span><span style="display:flex;"><span>            presence_penalty = <span style="color:#ae81ff">0.0</span>
+</span></span><span style="display:flex;"><span>            repetition_penalty = <span style="color:#ae81ff">1.0</span>
+</span></span><span style="display:flex;"><span>        }
+</span></span><span style="display:flex;"><span>        non_thinking_mode = [<span style="color:#66d9ef">ordered</span>]@{
+</span></span><span style="display:flex;"><span>            reasoning_effort = <span style="color:#e6db74">&#34;off&#34;</span>
+</span></span><span style="display:flex;"><span>            temperature = <span style="color:#ae81ff">0.7</span>
+</span></span><span style="display:flex;"><span>            top_p = <span style="color:#ae81ff">0.80</span>
+</span></span><span style="display:flex;"><span>            top_k = <span style="color:#ae81ff">20</span>
+</span></span><span style="display:flex;"><span>            min_p = [<span style="color:#66d9ef">double</span>]$minPVal
+</span></span><span style="display:flex;"><span>            presence_penalty = <span style="color:#ae81ff">1.5</span>
+</span></span><span style="display:flex;"><span>            repetition_penalty = <span style="color:#ae81ff">1.0</span>
+</span></span><span style="display:flex;"><span>        }
+</span></span><span style="display:flex;"><span>        long_video_preprocessor = [<span style="color:#66d9ef">ordered</span>]@{
+</span></span><span style="display:flex;"><span>            longest_edge = <span style="color:#ae81ff">469762048</span>
+</span></span><span style="display:flex;"><span>            shortest_edge = <span style="color:#ae81ff">4096</span>
+</span></span><span style="display:flex;"><span>            approx_video_tokens = <span style="color:#ae81ff">224000</span>
+</span></span><span style="display:flex;"><span>        }
+</span></span><span style="display:flex;"><span>        mtp_speculative = [<span style="color:#66d9ef">ordered</span>]@{
+</span></span><span style="display:flex;"><span>            spec_type = <span style="color:#e6db74">&#34;draft-mtp&#34;</span>
+</span></span><span style="display:flex;"><span>            spec_draft_n_max = <span style="color:#ae81ff">2</span>
+</span></span><span style="display:flex;"><span>        }
+</span></span><span style="display:flex;"><span>    }
+</span></span><span style="display:flex;"><span>    $presetsObj | ConvertTo-Json -Depth <span style="color:#ae81ff">5</span> | Set-Content -Path (Join-Path $qwenDir <span style="color:#e6db74">&#34;qwen4-sampling-presets.json&#34;</span>) -Encoding UTF8
+</span></span><span style="display:flex;"><span>    $presetsCreated = $true
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($ApplyOllama) {
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">Environment</span>]::SetEnvironmentVariable(<span style="color:#e6db74">&#34;OLLAMA_FLASH_ATTENTION&#34;</span>, <span style="color:#e6db74">&#34;1&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">Environment</span>]::SetEnvironmentVariable(<span style="color:#e6db74">&#34;OLLAMA_KV_CACHE_TYPE&#34;</span>, <span style="color:#e6db74">&#34;q4_0&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">Environment</span>]::SetEnvironmentVariable(<span style="color:#e6db74">&#34;LLAMA_ARG_MOE_CACHE_MIB&#34;</span>, <span style="color:#e6db74">&#34;4096&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span>    [<span style="color:#66d9ef">Environment</span>]::SetEnvironmentVariable(<span style="color:#e6db74">&#34;LLAMA_ARG_MOE_CACHE_CPU_SHARE&#34;</span>, <span style="color:#e6db74">&#34;0.5&#34;</span>, <span style="color:#e6db74">&#34;User&#34;</span>)
+</span></span><span style="display:flex;"><span>    $ollamaEnvApplied = $true
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($ScaffoldAgent) {
+</span></span><span style="display:flex;"><span>    $agentDir = Join-Path $targetResolved.Path <span style="color:#e6db74">&#34;.claude\agents&#34;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> (<span style="color:#f92672">-not</span> (Test-Path $agentDir)) { New-Item -ItemType Directory -Path $agentDir -Force | Out-Null }
+</span></span><span style="display:flex;"><span>    $agentMd = <span style="color:#e6db74">@&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">---
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">name: qwen4-local-worker
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">description: Local Qwen4-35B-A3B worker routed to localhost:8081 with Engram SSD offload and MTP depth=2.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">---
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Use local OpenAI-compatible endpoint http://localhost:8081/v1 (model: Qwen4-35B-A3B).
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Keep reasoning_effort=low for quick file reads and high for architecture or multi-file refactors.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">&#34;@</span>
+</span></span><span style="display:flex;"><span>    Set-Content -Path (Join-Path $agentDir <span style="color:#e6db74">&#34;qwen4-local-worker.md&#34;</span>) -Value $agentMd -Encoding UTF8
+</span></span><span style="display:flex;"><span>    $agentScaffolded = $true
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>$result = [<span style="color:#66d9ef">ordered</span>]@{
+</span></span><span style="display:flex;"><span>    platform = <span style="color:#e6db74">&#34;Windows 11&#34;</span>
+</span></span><span style="display:flex;"><span>    ram_gb = $totalRamGB
+</span></span><span style="display:flex;"><span>    gpu_name = $gpuName
+</span></span><span style="display:flex;"><span>    vram_gb = $vramGB
+</span></span><span style="display:flex;"><span>    free_disk_gb = $freeDiskGB
+</span></span><span style="display:flex;"><span>    recommended_tier = $tier
+</span></span><span style="display:flex;"><span>    recommended_quant = $recQuant
+</span></span><span style="display:flex;"><span>    active_footprint_gb = $activeFootprintGB
+</span></span><span style="display:flex;"><span>    download_size_gb = $downloadGB
+</span></span><span style="display:flex;"><span>    llama_server_found = ($null <span style="color:#f92672">-ne</span> $llamaServerCmd)
+</span></span><span style="display:flex;"><span>    ollama_found = ($null <span style="color:#f92672">-ne</span> $ollamaCmd)
+</span></span><span style="display:flex;"><span>    tiktoken_installed = $tiktokenInstalled
+</span></span><span style="display:flex;"><span>    disk_space_warning = $diskSpaceWarning
+</span></span><span style="display:flex;"><span>    ollama_kv_bloat_trap = $ollamaKvBloatTrap
+</span></span><span style="display:flex;"><span>    stale_base_url_trap = $staleBaseUrlTrap
+</span></span><span style="display:flex;"><span>    small_quant_anti_loop_needed = $needSmallQuantGuard
+</span></span><span style="display:flex;"><span>    launcher_created = $launcherCreated
+</span></span><span style="display:flex;"><span>    presets_created = $presetsCreated
+</span></span><span style="display:flex;"><span>    ollama_env_applied = $ollamaEnvApplied
+</span></span><span style="display:flex;"><span>    agent_scaffolded = $agentScaffolded
+</span></span><span style="display:flex;"><span>    backup_file = $backupFile
+</span></span><span style="display:flex;"><span>}
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> ($Json) {
+</span></span><span style="display:flex;"><span>    $result | ConvertTo-Json -Depth <span style="color:#ae81ff">4</span>
+</span></span><span style="display:flex;"><span>} <span style="color:#66d9ef">else</span> {
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;</span><span style="color:#ae81ff">`n</span><span style="color:#e6db74">=== Qwen4-35B-A3B Diagnostic Summary (Windows 11 · Sanitized) ===&#34;</span> -ForegroundColor Green
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;RAM / GPU / VRAM:        </span>${totalRamGB}<span style="color:#e6db74"> GB RAM | </span>${gpuName}<span style="color:#e6db74"> (</span>${vramGB}<span style="color:#e6db74"> GB VRAM)&#34;</span>
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;Free Disk on Target:     </span>${freeDiskGB}<span style="color:#e6db74"> GB (warning=</span>${diskSpaceWarning}<span style="color:#e6db74">)&#34;</span>
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;Tier / Recommended:      </span>${tier}<span style="color:#e6db74"> -&gt; </span>${recQuant}<span style="color:#e6db74"> (</span>${activeFootprintGB}<span style="color:#e6db74"> GB active)&#34;</span>
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;Runtimes:                llama-server=</span>$($result.llama_server_found)<span style="color:#e6db74"> | ollama=</span>$($result.ollama_found)<span style="color:#e6db74"> | tiktoken=</span>${tiktokenInstalled}<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;Traps:                   OllamaKVBloat=</span>${ollamaKvBloatTrap}<span style="color:#e6db74"> | StaleBaseURL=</span>${staleBaseUrlTrap}<span style="color:#e6db74"> | AntiLoopGuard=</span>${needSmallQuantGuard}<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>    Write-Host <span style="color:#e6db74">&#34;Applied:                 launchers=</span>${launcherCreated}<span style="color:#e6db74"> | presets=</span>${presetsCreated}<span style="color:#e6db74"> | ollamaEnv=</span>${ollamaEnvApplied}<span style="color:#e6db74"> | agent=</span>${agentScaffolded}<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>}
+</span></span></code></pre></div><p>Human interactive run:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-powershell" data-lang="powershell"><span style="display:flex;"><span>powershell -ExecutionPolicy Bypass <span style="color:#f92672">-File</span> .\qwen4_local_toolkit_windows11.ps1
+</span></span></code></pre></div><h4>2. Ubuntu 26.04 Toolkit (Native GNU Bash: <code>qwen4_local_toolkit_ubuntu2604.sh</code>)</h4>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span><span style="color:#75715e">#!/usr/bin/env bash
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"># ==============================================================================</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Qwen4-35B-A3B Local Diagnostic, Engram Offload &amp; Auto-Config — Ubuntu 26.04</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Zero third-party dependencies (GNU bash, awk, grep, sed, free, df, tr)</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Privacy Guard: Never emits hostnames, full non-loopback IPs, or raw API keys.</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Modes:</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#   Human Interactive: bash ./qwen4_local_toolkit_ubuntu2604.sh</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#   Agent Automated:   bash ./qwen4_local_toolkit_ubuntu2604.sh --auto --json --apply --scaffold-agent --target .</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># ==============================================================================</span>
+</span></span><span style="display:flex;"><span>set -euo pipefail
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>AUTO<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>JSON_MODE<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>APPLY<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>APPLY_OLLAMA<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>SCAFFOLD_AGENT<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>TARGET_DIR<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;.&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">while</span> <span style="color:#f92672">[[</span> $# -gt <span style="color:#ae81ff">0</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">do</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">case</span> <span style="color:#e6db74">&#34;</span>$1<span style="color:#e6db74">&#34;</span> in
+</span></span><span style="display:flex;"><span>    --auto<span style="color:#f92672">)</span> AUTO<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --json<span style="color:#f92672">)</span> JSON_MODE<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --apply<span style="color:#f92672">)</span> APPLY<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --apply-ollama<span style="color:#f92672">)</span> APPLY_OLLAMA<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --scaffold-agent<span style="color:#f92672">)</span> SCAFFOLD_AGENT<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --target<span style="color:#f92672">)</span> TARGET_DIR<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>2<span style="color:#66d9ef">:-</span>.<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>; shift <span style="color:#ae81ff">2</span> ;;
+</span></span><span style="display:flex;"><span>    -h|--help<span style="color:#f92672">)</span>
+</span></span><span style="display:flex;"><span>      cat <span style="color:#e6db74">&lt;&lt;&#39;EOF&#39;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Usage: bash qwen4_local_toolkit_ubuntu2604.sh [options]
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --auto            Non-interactive mode for AI Agents
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --json            Emit sanitized JSON output
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --apply           Generate ~/.qwen4-local launchers &amp; sampling presets
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --apply-ollama    Write ~/.qwen4-local/ollama-override.conf for systemd
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --scaffold-agent  Write .claude/agents/qwen4-local-worker.md in --target
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --target &lt;dir&gt;    Target workspace directory (default: .)
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>      exit <span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>      ;;
+</span></span><span style="display:flex;"><span>    *<span style="color:#f92672">)</span> echo <span style="color:#e6db74">&#34;Unknown option: </span>$1<span style="color:#e6db74">&#34;</span> &gt;&amp;2; exit <span style="color:#ae81ff">1</span> ;;
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">esac</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">done</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 1. Hardware &amp; Disk Detection (Sanitized)</span>
+</span></span><span style="display:flex;"><span>RAM_KB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk <span style="color:#e6db74">&#39;/MemTotal:/ {print $2}&#39;</span> /proc/meminfo<span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>RAM_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk -v k<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$RAM_KB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {printf &#34;%.1f&#34;, k/1024/1024}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>GPU_NAME<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;none&#34;</span>
+</span></span><span style="display:flex;"><span>VRAM_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;0.0&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> command -v nvidia-smi &gt;/dev/null 2&gt;&amp;1; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  SMI_LINE<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>nvidia-smi --query-gpu<span style="color:#f92672">=</span>name,memory.total --format<span style="color:#f92672">=</span>csv,noheader,nounits 2&gt;/dev/null | head -n <span style="color:#ae81ff">1</span> <span style="color:#f92672">||</span> true<span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -n <span style="color:#e6db74">&#34;</span>$SMI_LINE<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    GPU_NAME<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>echo <span style="color:#e6db74">&#34;</span>$SMI_LINE<span style="color:#e6db74">&#34;</span> | awk -F<span style="color:#e6db74">&#39;,&#39;</span> <span style="color:#e6db74">&#39;{gsub(/^[ \t]+|[ \t]+$/, &#34;&#34;, $1); print $1}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>    VRAM_MB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>echo <span style="color:#e6db74">&#34;</span>$SMI_LINE<span style="color:#e6db74">&#34;</span> | awk -F<span style="color:#e6db74">&#39;,&#39;</span> <span style="color:#e6db74">&#39;{gsub(/^[ \t]+|[ \t]+$/, &#34;&#34;, $2); print $2}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>    VRAM_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk -v m<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>VRAM_MB<span style="color:#66d9ef">:-</span>0<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {printf &#34;%.1f&#34;, m/1024}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>mkdir -p <span style="color:#e6db74">&#34;</span>$TARGET_DIR<span style="color:#e6db74">&#34;</span> 2&gt;/dev/null <span style="color:#f92672">||</span> true
+</span></span><span style="display:flex;"><span>FREE_DISK_KB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>df -Pk <span style="color:#e6db74">&#34;</span>$TARGET_DIR<span style="color:#e6db74">&#34;</span> | awk <span style="color:#e6db74">&#39;NR==2 {print $4}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>FREE_DISK_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk -v k<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>FREE_DISK_KB<span style="color:#66d9ef">:-</span>0<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {printf &#34;%.1f&#34;, k/1024/1024}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>BUDGET_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk -v v<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$VRAM_GB<span style="color:#e6db74">&#34;</span> -v r<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$RAM_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {if (v &gt;= 12) printf &#34;%.1f&#34;, v; else printf &#34;%.1f&#34;, r*0.75 + v}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-D (12GB-Tight)&#34;</span>
+</span></span><span style="display:flex;"><span>REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-IQ2_XXS&#34;</span>
+</span></span><span style="display:flex;"><span>ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;11.9&#34;</span>
+</span></span><span style="display:flex;"><span>DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;23.4&#34;</span>
+</span></span><span style="display:flex;"><span>SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> awk -v b<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$BUDGET_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(b &gt;= 32)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-A (32GB+)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-Q4_K_XL&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;24.7&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;36.2&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">elif</span> awk -v b<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$BUDGET_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(b &gt;= 22)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-B (24GB)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-IQ4_XS&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;20.5&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;32.0&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">elif</span> awk -v b<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$BUDGET_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(b &gt;= 16)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-C (16-18GB)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-Q3_K_XL&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;19.4&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;30.9&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>DISK_WARN<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> awk -v d<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$FREE_DISK_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(d &lt; 45)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  DISK_WARN<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 2. Local Runtime &amp; Trap Scan</span>
+</span></span><span style="display:flex;"><span>LLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>; command -v llama-server &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> LLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>OLLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>; command -v ollama &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> OLLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>TIKTOKEN_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> command -v python3 &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> python3 -c <span style="color:#e6db74">&#34;import tiktoken&#34;</span> &gt;/dev/null 2&gt;&amp;1; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIKTOKEN_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>OLLAMA_KV_BLOAT_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$OLLAMA_FOUND<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#e6db74">&#34;true&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OLLAMA_FLASH_ATTENTION<span style="color:#66d9ef">:-</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> !<span style="color:#f92672">=</span> <span style="color:#e6db74">&#34;1&#34;</span> <span style="color:#f92672">||</span> -z <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OLLAMA_KV_CACHE_TYPE<span style="color:#66d9ef">:-</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    OLLAMA_KV_BLOAT_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>STALE_BASE_URL_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -n <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OPENAI_BASE_URL<span style="color:#66d9ef">:-</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#f92672">&amp;&amp;</span> ! <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OPENAI_BASE_URL<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#f92672">=</span>~ localhost <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  STALE_BASE_URL_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 3. Interactive Human Prompt</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> AUTO <span style="color:#f92672">==</span> <span style="color:#ae81ff">0</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;=== Qwen4-35B-A3B Ubuntu 26.04 Local Triage ===&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;Hardware Tier: </span><span style="color:#e6db74">${</span>TIER<span style="color:#e6db74">}</span><span style="color:#e6db74"> | Recommended Quant: </span><span style="color:#e6db74">${</span>REC_QUANT<span style="color:#e6db74">}</span><span style="color:#e6db74"> (</span><span style="color:#e6db74">${</span>ACTIVE_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB active / </span><span style="color:#e6db74">${</span>DL_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB download)&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> APPLY <span style="color:#f92672">==</span> <span style="color:#ae81ff">0</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    read -r -p <span style="color:#e6db74">&#34;Generate local Qwen4 launchers &amp; presets in ~/.qwen4-local? [Y/n] &#34;</span> ans_apply
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -z <span style="color:#e6db74">&#34;</span>$ans_apply<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">||</span> <span style="color:#e6db74">&#34;</span>$ans_apply<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">=</span>~ ^<span style="color:#f92672">[</span>Yy<span style="color:#f92672">]</span>$ <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span> APPLY<span style="color:#f92672">=</span>1; <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$OLLAMA_FOUND<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#e6db74">&#34;true&#34;</span> <span style="color:#f92672">&amp;&amp;</span> $APPLY_OLLAMA -eq <span style="color:#ae81ff">0</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    read -r -p <span style="color:#e6db74">&#34;Generate Ollama systemd override snippet (~/.qwen4-local/ollama-override.conf)? [y/N] &#34;</span> ans_ol
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$ans_ol<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">=</span>~ ^<span style="color:#f92672">[</span>Yy<span style="color:#f92672">]</span>$ <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span> APPLY_OLLAMA<span style="color:#f92672">=</span>1; <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> SCAFFOLD_AGENT <span style="color:#f92672">==</span> <span style="color:#ae81ff">0</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    read -r -p <span style="color:#e6db74">&#34;Scaffold local Qwen4 worker profile in target directory? [y/N] &#34;</span> ans_ag
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$ans_ag<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">=</span>~ ^<span style="color:#f92672">[</span>Yy<span style="color:#f92672">]</span>$ <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span> SCAFFOLD_AGENT<span style="color:#f92672">=</span>1; <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 4. Apply Configs Safely</span>
+</span></span><span style="display:flex;"><span>QWEN_DIR<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>HOME<span style="color:#e6db74">}</span><span style="color:#e6db74">/.qwen4-local&#34;</span>
+</span></span><span style="display:flex;"><span>LAUNCHER_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>PRESETS_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>OLLAMA_CONF_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>AGENT_SCAFFOLDED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>BACKUP_FILE<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;none&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> APPLY <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  mkdir -p <span style="color:#e6db74">&#34;</span>$QWEN_DIR<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  MIN_P<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;0.0&#34;</span>; <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$SMALL_QUANT_GUARD<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#e6db74">&#34;true&#34;</span> <span style="color:#f92672">]]</span> <span style="color:#f92672">&amp;&amp;</span> MIN_P<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;0.01&#34;</span>
+</span></span><span style="display:flex;"><span>  MOE_ARG<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> awk -v v<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$VRAM_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(v &gt;= 8)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    MOE_ARG<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;--moe-cache-mib 4096&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  THINK_SH<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/launch-qwen4-thinking.sh&#34;</span>
+</span></span><span style="display:flex;"><span>  FAST_SH<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/launch-qwen4-fast.sh&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -f <span style="color:#e6db74">&#34;</span>$THINK_SH<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    BACKUP_FILE<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>THINK_SH<span style="color:#e6db74">}</span><span style="color:#e6db74">.bak.</span><span style="color:#66d9ef">$(</span>date +%Y%m%d%H%M%S<span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>    cp <span style="color:#e6db74">&#34;</span>$THINK_SH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#34;</span>$BACKUP_FILE<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span>$THINK_SH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">#!/usr/bin/env bash
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">set -euo pipefail
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">exec llama-server -hf &#34;unsloth/Qwen4-35B-A3B-GGUF:${REC_QUANT}&#34; \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --host localhost --port 8081 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --spec-type draft-mtp --spec-draft-n-max 2 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  ${MOE_ARG} -fa on -c 65536 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --temp 1.0 --top-p 0.95 --top-k 20 --min-p ${MIN_P}
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span>$FAST_SH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">#!/usr/bin/env bash
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">set -euo pipefail
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">exec llama-server -hf &#34;unsloth/Qwen4-35B-A3B-GGUF:${REC_QUANT}&#34; \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --host localhost --port 8081 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --spec-type draft-mtp --spec-draft-n-max 2 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --reasoning off ${MOE_ARG} -fa on -c 65536 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --temp 0.7 --top-p 0.80 --top-k 20 --min-p ${MIN_P} --presence-penalty 1.5
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  chmod +x <span style="color:#e6db74">&#34;</span>$THINK_SH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#34;</span>$FAST_SH<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  LAUNCHER_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/qwen4-sampling-presets.json&#34;</span> <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">{
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;model&#34;: &#34;unsloth/Qwen4-35B-A3B-GGUF:${REC_QUANT}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;local_openai_base_url&#34;: &#34;http://localhost:8081/v1&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;thinking_mode&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;reasoning_effort&#34;: &#34;high&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;preserve_thinking&#34;: true,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;temperature&#34;: 1.0,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_p&#34;: 0.95,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_k&#34;: 20,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;min_p&#34;: ${MIN_P},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;presence_penalty&#34;: 0.0,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;repetition_penalty&#34;: 1.0
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  },
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;non_thinking_mode&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;reasoning_effort&#34;: &#34;off&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;temperature&#34;: 0.7,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_p&#34;: 0.80,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_k&#34;: 20,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;min_p&#34;: ${MIN_P},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;presence_penalty&#34;: 1.5,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;repetition_penalty&#34;: 1.0
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  },
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;long_video_preprocessor&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;longest_edge&#34;: 469762048,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;shortest_edge&#34;: 4096,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;approx_video_tokens&#34;: 224000
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  },
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;mtp_speculative&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;spec_type&#34;: &#34;draft-mtp&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;spec_draft_n_max&#34;: 2
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  }
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">}
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  PRESETS_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> APPLY_OLLAMA <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  mkdir -p <span style="color:#e6db74">&#34;</span>$QWEN_DIR<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/ollama-override.conf&#34;</span> <span style="color:#e6db74">&lt;&lt;&#39;EOF&#39;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74"># Copy to /etc/systemd/system/ollama.service.d/override.conf and run:
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">#   sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart ollama
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">[Service]
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Environment=&#34;OLLAMA_FLASH_ATTENTION=1&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Environment=&#34;OLLAMA_KV_CACHE_TYPE=q4_0&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Environment=&#34;LLAMA_ARG_MOE_CACHE_MIB=4096&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Environment=&#34;LLAMA_ARG_MOE_CACHE_CPU_SHARE=0.5&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  OLLAMA_CONF_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> SCAFFOLD_AGENT <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  mkdir -p <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>TARGET_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/.claude/agents&#34;</span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>TARGET_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/.claude/agents/qwen4-local-worker.md&#34;</span> <span style="color:#e6db74">&lt;&lt;&#39;EOF&#39;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">---
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">name: qwen4-local-worker
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">description: Local Qwen4-35B-A3B worker routed to localhost:8081 with Engram SSD offload and MTP depth=2.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">---
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Use local OpenAI-compatible endpoint http://localhost:8081/v1 (model: Qwen4-35B-A3B).
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Keep reasoning_effort=low for quick file reads and high for architecture or multi-file refactors.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  AGENT_SCAFFOLDED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> JSON_MODE <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  cat <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">{
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;platform&#34;: &#34;Ubuntu 26.04&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ram_gb&#34;: ${RAM_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;gpu_name&#34;: &#34;${GPU_NAME}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;vram_gb&#34;: ${VRAM_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;free_disk_gb&#34;: ${FREE_DISK_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;recommended_tier&#34;: &#34;${TIER}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;recommended_quant&#34;: &#34;${REC_QUANT}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;active_footprint_gb&#34;: ${ACTIVE_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;download_size_gb&#34;: ${DL_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;llama_server_found&#34;: ${LLAMA_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ollama_found&#34;: ${OLLAMA_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;tiktoken_installed&#34;: ${TIKTOKEN_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;disk_space_warning&#34;: ${DISK_WARN},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ollama_kv_bloat_trap&#34;: ${OLLAMA_KV_BLOAT_TRAP},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;stale_base_url_trap&#34;: ${STALE_BASE_URL_TRAP},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;small_quant_anti_loop_needed&#34;: ${SMALL_QUANT_GUARD},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;launcher_created&#34;: ${LAUNCHER_CREATED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;presets_created&#34;: ${PRESETS_CREATED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ollama_override_created&#34;: ${OLLAMA_CONF_CREATED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;agent_scaffolded&#34;: ${AGENT_SCAFFOLDED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;backup_file&#34;: &#34;${BACKUP_FILE}&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">}
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">else</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;=== Qwen4-35B-A3B Diagnostic Summary (Ubuntu 26.04 · Sanitized) ===&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;RAM / GPU / VRAM:        </span><span style="color:#e6db74">${</span>RAM_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB RAM | </span><span style="color:#e6db74">${</span>GPU_NAME<span style="color:#e6db74">}</span><span style="color:#e6db74"> (</span><span style="color:#e6db74">${</span>VRAM_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB VRAM)&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;Free Disk on Target:     </span><span style="color:#e6db74">${</span>FREE_DISK_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB (warning=</span><span style="color:#e6db74">${</span>DISK_WARN<span style="color:#e6db74">}</span><span style="color:#e6db74">)&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;Tier / Recommended:      </span><span style="color:#e6db74">${</span>TIER<span style="color:#e6db74">}</span><span style="color:#e6db74"> -&gt; </span><span style="color:#e6db74">${</span>REC_QUANT<span style="color:#e6db74">}</span><span style="color:#e6db74"> (</span><span style="color:#e6db74">${</span>ACTIVE_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB active)&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;Runtimes:                llama-server=</span><span style="color:#e6db74">${</span>LLAMA_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74"> | ollama=</span><span style="color:#e6db74">${</span>OLLAMA_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74"> | tiktoken=</span><span style="color:#e6db74">${</span>TIKTOKEN_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;Traps:                   OllamaKVBloat=</span><span style="color:#e6db74">${</span>OLLAMA_KV_BLOAT_TRAP<span style="color:#e6db74">}</span><span style="color:#e6db74"> | StaleBaseURL=</span><span style="color:#e6db74">${</span>STALE_BASE_URL_TRAP<span style="color:#e6db74">}</span><span style="color:#e6db74"> | AntiLoopGuard=</span><span style="color:#e6db74">${</span>SMALL_QUANT_GUARD<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  echo <span style="color:#e6db74">&#34;Applied:                 launchers=</span><span style="color:#e6db74">${</span>LAUNCHER_CREATED<span style="color:#e6db74">}</span><span style="color:#e6db74"> | presets=</span><span style="color:#e6db74">${</span>PRESETS_CREATED<span style="color:#e6db74">}</span><span style="color:#e6db74"> | ollamaConf=</span><span style="color:#e6db74">${</span>OLLAMA_CONF_CREATED<span style="color:#e6db74">}</span><span style="color:#e6db74"> | agent=</span><span style="color:#e6db74">${</span>AGENT_SCAFFOLDED<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span></code></pre></div><p>Human interactive run:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-bash" data-lang="bash"><span style="display:flex;"><span>chmod +x ./qwen4_local_toolkit_ubuntu2604.sh <span style="color:#f92672">&amp;&amp;</span> bash ./qwen4_local_toolkit_ubuntu2604.sh
+</span></span></code></pre></div><h4>3. macOS 27 Toolkit (Native Zsh: <code>qwen4_local_toolkit_macos27.zsh</code>)</h4>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-zsh" data-lang="zsh"><span style="display:flex;"><span><span style="color:#75715e">#!/usr/bin/env zsh
+</span></span></span><span style="display:flex;"><span><span style="color:#75715e"># ==============================================================================</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Qwen4-35B-A3B Local Diagnostic, Engram/MLX Guard &amp; Auto-Config — macOS 27</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Zero third-party dependencies (macOS built-in zsh, sysctl, df, awk, grep, sed)</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Privacy Guard: Never emits hostnames, full non-loopback IPs, or raw API keys.</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Modes:</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#   Human Interactive: zsh ./qwen4_local_toolkit_macos27.zsh</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e">#   Agent Automated:   zsh ./qwen4_local_toolkit_macos27.zsh --auto --json --apply --scaffold-agent --target .</span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># ==============================================================================</span>
+</span></span><span style="display:flex;"><span>set -euo pipefail
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>AUTO<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>JSON_MODE<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>APPLY<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>APPLY_OLLAMA<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>SCAFFOLD_AGENT<span style="color:#f92672">=</span><span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>TARGET_DIR<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;.&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">while</span> <span style="color:#f92672">[[</span> $# -gt <span style="color:#ae81ff">0</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">do</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">case</span> <span style="color:#e6db74">&#34;</span>$1<span style="color:#e6db74">&#34;</span> in
+</span></span><span style="display:flex;"><span>    --auto<span style="color:#f92672">)</span> AUTO<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --json<span style="color:#f92672">)</span> JSON_MODE<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --apply<span style="color:#f92672">)</span> APPLY<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --apply-ollama<span style="color:#f92672">)</span> APPLY_OLLAMA<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --scaffold-agent<span style="color:#f92672">)</span> SCAFFOLD_AGENT<span style="color:#f92672">=</span>1; shift ;;
+</span></span><span style="display:flex;"><span>    --target<span style="color:#f92672">)</span> TARGET_DIR<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>2<span style="color:#66d9ef">:-</span>.<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>; shift <span style="color:#ae81ff">2</span> ;;
+</span></span><span style="display:flex;"><span>    -h|--help<span style="color:#f92672">)</span>
+</span></span><span style="display:flex;"><span>      cat <span style="color:#e6db74">&lt;&lt;&#39;EOF&#39;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Usage: zsh qwen4_local_toolkit_macos27.zsh [options]
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --auto            Non-interactive mode for AI Agents
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --json            Emit sanitized JSON output
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --apply           Generate ~/.qwen4-local launchers &amp; sampling presets
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --apply-ollama    Export Ollama FlashAttention + q4_0 KV cache into ~/.zshrc
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --scaffold-agent  Write .claude/agents/qwen4-local-worker.md in --target
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --target &lt;dir&gt;    Target workspace directory (default: .)
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>      exit <span style="color:#ae81ff">0</span>
+</span></span><span style="display:flex;"><span>      ;;
+</span></span><span style="display:flex;"><span>    *<span style="color:#f92672">)</span> print -u2 -- <span style="color:#e6db74">&#34;Unknown option: </span>$1<span style="color:#e6db74">&#34;</span>; exit <span style="color:#ae81ff">1</span> ;;
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">esac</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">done</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 1. Apple Silicon Unified Memory &amp; Disk Detection (Sanitized)</span>
+</span></span><span style="display:flex;"><span>ARCH<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>uname -m<span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>MEM_BYTES<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>sysctl -n hw.memsize 2&gt;/dev/null <span style="color:#f92672">||</span> echo 0<span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>RAM_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk -v b<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$MEM_BYTES<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {printf &#34;%.1f&#34;, b/1024/1024/1024}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>CHIP_NAME<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>sysctl -n machdep.cpu.brand_string 2&gt;/dev/null <span style="color:#f92672">||</span> echo <span style="color:#e6db74">&#39;Apple Silicon&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>mkdir -p <span style="color:#e6db74">&#34;</span>$TARGET_DIR<span style="color:#e6db74">&#34;</span> 2&gt;/dev/null <span style="color:#f92672">||</span> true
+</span></span><span style="display:flex;"><span>FREE_DISK_KB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>df -Pk <span style="color:#e6db74">&#34;</span>$TARGET_DIR<span style="color:#e6db74">&#34;</span> | awk <span style="color:#e6db74">&#39;NR==2 {print $4}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>FREE_DISK_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#66d9ef">$(</span>awk -v k<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>FREE_DISK_KB<span style="color:#66d9ef">:-</span>0<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {printf &#34;%.1f&#34;, k/1024/1024}&#39;</span><span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># Recommend GGUF or Dynamic MLX according to unified memory tier</span>
+</span></span><span style="display:flex;"><span>TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-D (12GB-Tight)&#34;</span>
+</span></span><span style="display:flex;"><span>REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-IQ2_XXS&#34;</span>
+</span></span><span style="display:flex;"><span>REC_MLX<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;none (use GGUF w/ SSD Engram)&#34;</span>
+</span></span><span style="display:flex;"><span>ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;11.9&#34;</span>
+</span></span><span style="display:flex;"><span>DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;23.4&#34;</span>
+</span></span><span style="display:flex;"><span>SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> awk -v r<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$RAM_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(r &gt;= 48)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-A+ (48GB+ Unified)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-Q4_K_XL&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_MLX<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;unsloth/Qwen4-35B-A3B-MLX-4bit&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;24.7&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;36.2&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">elif</span> awk -v r<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$RAM_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(r &gt;= 32)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-A (32GB Unified)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-Q4_K_XL&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_MLX<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;unsloth/Qwen4-35B-A3B-MLX-4bit&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;24.7&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;36.2&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">elif</span> awk -v r<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$RAM_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(r &gt;= 22)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-B (24GB Unified)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-IQ4_XS&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_MLX<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;none (use GGUF UD-IQ4_XS w/ SSD Engram)&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;20.5&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;32.0&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">elif</span> awk -v r<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$RAM_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(r &gt;= 16)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  TIER<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;Tier-C (16-18GB Unified)&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_QUANT<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;UD-IQ3_XXS&#34;</span>
+</span></span><span style="display:flex;"><span>  REC_MLX<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;none (use GGUF UD-IQ3_XXS w/ SSD Engram)&#34;</span>
+</span></span><span style="display:flex;"><span>  ACTIVE_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;17.2&#34;</span>
+</span></span><span style="display:flex;"><span>  DL_GB<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;28.7&#34;</span>
+</span></span><span style="display:flex;"><span>  SMALL_QUANT_GUARD<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>DISK_WARN<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> awk -v d<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span>$FREE_DISK_GB<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#39;BEGIN {exit !(d &lt; 45)}&#39;</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  DISK_WARN<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 2. Local Runtime &amp; Trap Scan</span>
+</span></span><span style="display:flex;"><span>LLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>; command -v llama-server &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> LLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>OLLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>; command -v ollama &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> OLLAMA_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>TIKTOKEN_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>MLX_LM_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> command -v python3 &gt;/dev/null 2&gt;&amp;1; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  python3 -c <span style="color:#e6db74">&#34;import tiktoken&#34;</span> &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> TIKTOKEN_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>  python3 -c <span style="color:#e6db74">&#34;import mlx_lm&#34;</span> &gt;/dev/null 2&gt;&amp;<span style="color:#ae81ff">1</span> <span style="color:#f92672">&amp;&amp;</span> MLX_LM_FOUND<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>OLLAMA_KV_BLOAT_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$OLLAMA_FOUND<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#e6db74">&#34;true&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OLLAMA_FLASH_ATTENTION<span style="color:#66d9ef">:-</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> !<span style="color:#f92672">=</span> <span style="color:#e6db74">&#34;1&#34;</span> <span style="color:#f92672">||</span> -z <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OLLAMA_KV_CACHE_TYPE<span style="color:#66d9ef">:-</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    OLLAMA_KV_BLOAT_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>STALE_BASE_URL_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -n <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OPENAI_BASE_URL<span style="color:#66d9ef">:-</span><span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#f92672">&amp;&amp;</span> ! <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>OPENAI_BASE_URL<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span> <span style="color:#f92672">=</span>~ localhost <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  STALE_BASE_URL_TRAP<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 3. Interactive Human Prompt</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> AUTO <span style="color:#f92672">==</span> <span style="color:#ae81ff">0</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  print -P <span style="color:#e6db74">&#34;%B=== Qwen4-35B-A3B macOS 27 Local Triage ===%b&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Unified Memory Tier: </span><span style="color:#e6db74">${</span>TIER<span style="color:#e6db74">}</span><span style="color:#e6db74"> | GGUF: </span><span style="color:#e6db74">${</span>REC_QUANT<span style="color:#e6db74">}</span><span style="color:#e6db74"> (</span><span style="color:#e6db74">${</span>ACTIVE_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB active)&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Apple Silicon MLX:   </span><span style="color:#e6db74">${</span>REC_MLX<span style="color:#e6db74">}</span><span style="color:#e6db74"> (avoid naive mlx_lm.convert 4-bit!)&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> APPLY <span style="color:#f92672">==</span> <span style="color:#ae81ff">0</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    read -r <span style="color:#e6db74">&#34;ans_apply?Generate local Qwen4 launchers &amp; presets in ~/.qwen4-local? [Y/n] &#34;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -z <span style="color:#e6db74">&#34;</span>$ans_apply<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">||</span> <span style="color:#e6db74">&#34;</span>$ans_apply<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#f92672">[</span>Yy<span style="color:#f92672">]</span>* <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span> APPLY<span style="color:#f92672">=</span>1; <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$OLLAMA_FOUND<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#e6db74">&#34;true&#34;</span> <span style="color:#f92672">&amp;&amp;</span> $APPLY_OLLAMA -eq <span style="color:#ae81ff">0</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    read -r <span style="color:#e6db74">&#34;ans_ol?Append Ollama FlashAttention + q4_0 KV cache exports to ~/.zshrc? [y/N] &#34;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$ans_ol<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#f92672">[</span>Yy<span style="color:#f92672">]</span>* <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span> APPLY_OLLAMA<span style="color:#f92672">=</span>1; <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> SCAFFOLD_AGENT <span style="color:#f92672">==</span> <span style="color:#ae81ff">0</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    read -r <span style="color:#e6db74">&#34;ans_ag?Scaffold local Qwen4 worker profile in target directory? [y/N] &#34;</span>
+</span></span><span style="display:flex;"><span>    <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$ans_ag<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#f92672">[</span>Yy<span style="color:#f92672">]</span>* <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span> SCAFFOLD_AGENT<span style="color:#f92672">=</span>1; <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#75715e"># 4. Apply Configs Safely</span>
+</span></span><span style="display:flex;"><span>QWEN_DIR<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>HOME<span style="color:#e6db74">}</span><span style="color:#e6db74">/.qwen4-local&#34;</span>
+</span></span><span style="display:flex;"><span>LAUNCHER_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>PRESETS_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>OLLAMA_ENV_APPLIED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>AGENT_SCAFFOLDED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;false&#34;</span>
+</span></span><span style="display:flex;"><span>BACKUP_FILE<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;none&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> APPLY <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  mkdir -p <span style="color:#e6db74">&#34;</span>$QWEN_DIR<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  MIN_P<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;0.0&#34;</span>; <span style="color:#f92672">[[</span> <span style="color:#e6db74">&#34;</span>$SMALL_QUANT_GUARD<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">==</span> <span style="color:#e6db74">&#34;true&#34;</span> <span style="color:#f92672">]]</span> <span style="color:#f92672">&amp;&amp;</span> MIN_P<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;0.01&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  THINK_ZSH<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/launch-qwen4-thinking.zsh&#34;</span>
+</span></span><span style="display:flex;"><span>  FAST_ZSH<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/launch-qwen4-fast.zsh&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> <span style="color:#f92672">[[</span> -f <span style="color:#e6db74">&#34;</span>$THINK_ZSH<span style="color:#e6db74">&#34;</span> <span style="color:#f92672">]]</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    BACKUP_FILE<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>THINK_ZSH<span style="color:#e6db74">}</span><span style="color:#e6db74">.bak.</span><span style="color:#66d9ef">$(</span>date +%Y%m%d%H%M%S<span style="color:#66d9ef">)</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>    cp <span style="color:#e6db74">&#34;</span>$THINK_ZSH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#34;</span>$BACKUP_FILE<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span>$THINK_ZSH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">#!/usr/bin/env zsh
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">set -euo pipefail
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">exec llama-server -hf &#34;unsloth/Qwen4-35B-A3B-GGUF:${REC_QUANT}&#34; \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --host localhost --port 8081 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --spec-type draft-mtp --spec-draft-n-max 2 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  -fa on -c 65536 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --temp 1.0 --top-p 0.95 --top-k 20 --min-p ${MIN_P}
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span>$FAST_ZSH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">#!/usr/bin/env zsh
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">set -euo pipefail
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">exec llama-server -hf &#34;unsloth/Qwen4-35B-A3B-GGUF:${REC_QUANT}&#34; \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --host localhost --port 8081 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --spec-type draft-mtp --spec-draft-n-max 2 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --reasoning off -fa on -c 65536 \\
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  --temp 0.7 --top-p 0.80 --top-k 20 --min-p ${MIN_P} --presence-penalty 1.5
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  chmod +x <span style="color:#e6db74">&#34;</span>$THINK_ZSH<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&#34;</span>$FAST_ZSH<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  LAUNCHER_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>QWEN_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/qwen4-sampling-presets.json&#34;</span> <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">{
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;model&#34;: &#34;unsloth/Qwen4-35B-A3B-GGUF:${REC_QUANT}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;mlx_model_recommended&#34;: &#34;${REC_MLX}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;local_openai_base_url&#34;: &#34;http://localhost:8081/v1&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;thinking_mode&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;reasoning_effort&#34;: &#34;high&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;preserve_thinking&#34;: true,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;temperature&#34;: 1.0,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_p&#34;: 0.95,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_k&#34;: 20,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;min_p&#34;: ${MIN_P},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;presence_penalty&#34;: 0.0,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;repetition_penalty&#34;: 1.0
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  },
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;non_thinking_mode&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;reasoning_effort&#34;: &#34;off&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;temperature&#34;: 0.7,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_p&#34;: 0.80,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;top_k&#34;: 20,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;min_p&#34;: ${MIN_P},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;presence_penalty&#34;: 1.5,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;repetition_penalty&#34;: 1.0
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  },
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;long_video_preprocessor&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;longest_edge&#34;: 469762048,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;shortest_edge&#34;: 4096,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;approx_video_tokens&#34;: 224000
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  },
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;mtp_speculative&#34;: {
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;spec_type&#34;: &#34;draft-mtp&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">    &#34;spec_draft_n_max&#34;: 2
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  }
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">}
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  PRESETS_CREATED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> APPLY_OLLAMA <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  ZSHRC<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>HOME<span style="color:#e6db74">}</span><span style="color:#e6db74">/.zshrc&#34;</span>
+</span></span><span style="display:flex;"><span>  touch <span style="color:#e6db74">&#34;</span>$ZSHRC<span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">if</span> ! grep -q <span style="color:#e6db74">&#34;OLLAMA_KV_CACHE_TYPE&#34;</span> <span style="color:#e6db74">&#34;</span>$ZSHRC<span style="color:#e6db74">&#34;</span> 2&gt;/dev/null; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>    cat &gt;&gt; <span style="color:#e6db74">&#34;</span>$ZSHRC<span style="color:#e6db74">&#34;</span> <span style="color:#e6db74">&lt;&lt;&#39;EOF&#39;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74"># Qwen4-35B-A3B Ollama KV &amp; FlashAttention Guard
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">export OLLAMA_FLASH_ATTENTION=1
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">export OLLAMA_KV_CACHE_TYPE=q4_0
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">export LLAMA_ARG_MOE_CACHE_MIB=4096
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  <span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>  OLLAMA_ENV_APPLIED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> SCAFFOLD_AGENT <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  mkdir -p <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>TARGET_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/.claude/agents&#34;</span>
+</span></span><span style="display:flex;"><span>  cat &gt; <span style="color:#e6db74">&#34;</span><span style="color:#e6db74">${</span>TARGET_DIR<span style="color:#e6db74">}</span><span style="color:#e6db74">/.claude/agents/qwen4-local-worker.md&#34;</span> <span style="color:#e6db74">&lt;&lt;&#39;EOF&#39;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">---
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">name: qwen4-local-worker
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">description: Local Qwen4-35B-A3B worker routed to localhost:8081 with Engram SSD offload and MTP depth=2.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">---
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Use local OpenAI-compatible endpoint http://localhost:8081/v1 (model: Qwen4-35B-A3B).
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">Keep reasoning_effort=low for quick file reads and high for architecture or multi-file refactors.
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span>  AGENT_SCAFFOLDED<span style="color:#f92672">=</span><span style="color:#e6db74">&#34;true&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">if</span> <span style="color:#f92672">((</span> JSON_MODE <span style="color:#f92672">==</span> <span style="color:#ae81ff">1</span> <span style="color:#f92672">))</span>; <span style="color:#66d9ef">then</span>
+</span></span><span style="display:flex;"><span>  cat <span style="color:#e6db74">&lt;&lt;EOF
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">{
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;platform&#34;: &#34;macOS 27&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;arch&#34;: &#34;${ARCH}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;chip&#34;: &#34;${CHIP_NAME}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;unified_ram_gb&#34;: ${RAM_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;free_disk_gb&#34;: ${FREE_DISK_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;recommended_tier&#34;: &#34;${TIER}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;recommended_gguf_quant&#34;: &#34;${REC_QUANT}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;recommended_mlx_repo&#34;: &#34;${REC_MLX}&#34;,
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;active_footprint_gb&#34;: ${ACTIVE_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;download_size_gb&#34;: ${DL_GB},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;llama_server_found&#34;: ${LLAMA_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ollama_found&#34;: ${OLLAMA_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;tiktoken_installed&#34;: ${TIKTOKEN_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;mlx_lm_installed&#34;: ${MLX_LM_FOUND},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;disk_space_warning&#34;: ${DISK_WARN},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ollama_kv_bloat_trap&#34;: ${OLLAMA_KV_BLOAT_TRAP},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;stale_base_url_trap&#34;: ${STALE_BASE_URL_TRAP},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;small_quant_anti_loop_needed&#34;: ${SMALL_QUANT_GUARD},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;launcher_created&#34;: ${LAUNCHER_CREATED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;presets_created&#34;: ${PRESETS_CREATED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;ollama_env_applied&#34;: ${OLLAMA_ENV_APPLIED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;agent_scaffolded&#34;: ${AGENT_SCAFFOLDED},
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">  &#34;backup_file&#34;: &#34;${BACKUP_FILE}&#34;
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">}
+</span></span></span><span style="display:flex;"><span><span style="color:#e6db74">EOF</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">else</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;&#34;</span>
+</span></span><span style="display:flex;"><span>  print -P <span style="color:#e6db74">&#34;%B=== Qwen4-35B-A3B Diagnostic Summary (macOS 27 · Sanitized) ===%b&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Chip / Unified RAM:      </span><span style="color:#e6db74">${</span>CHIP_NAME<span style="color:#e6db74">}</span><span style="color:#e6db74"> (</span><span style="color:#e6db74">${</span>ARCH<span style="color:#e6db74">}</span><span style="color:#e6db74">) | </span><span style="color:#e6db74">${</span>RAM_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Free Disk on Target:     </span><span style="color:#e6db74">${</span>FREE_DISK_GB<span style="color:#e6db74">}</span><span style="color:#e6db74"> GB (warning=</span><span style="color:#e6db74">${</span>DISK_WARN<span style="color:#e6db74">}</span><span style="color:#e6db74">)&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Tier / GGUF / MLX:       </span><span style="color:#e6db74">${</span>TIER<span style="color:#e6db74">}</span><span style="color:#e6db74"> -&gt; </span><span style="color:#e6db74">${</span>REC_QUANT<span style="color:#e6db74">}</span><span style="color:#e6db74"> | MLX: </span><span style="color:#e6db74">${</span>REC_MLX<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Runtimes:                llama-server=</span><span style="color:#e6db74">${</span>LLAMA_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74"> | ollama=</span><span style="color:#e6db74">${</span>OLLAMA_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74"> | tiktoken=</span><span style="color:#e6db74">${</span>TIKTOKEN_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74"> | mlx_lm=</span><span style="color:#e6db74">${</span>MLX_LM_FOUND<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Traps:                   OllamaKVBloat=</span><span style="color:#e6db74">${</span>OLLAMA_KV_BLOAT_TRAP<span style="color:#e6db74">}</span><span style="color:#e6db74"> | StaleBaseURL=</span><span style="color:#e6db74">${</span>STALE_BASE_URL_TRAP<span style="color:#e6db74">}</span><span style="color:#e6db74"> | AntiLoopGuard=</span><span style="color:#e6db74">${</span>SMALL_QUANT_GUARD<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span>  print -r -- <span style="color:#e6db74">&#34;Applied:                 launchers=</span><span style="color:#e6db74">${</span>LAUNCHER_CREATED<span style="color:#e6db74">}</span><span style="color:#e6db74"> | presets=</span><span style="color:#e6db74">${</span>PRESETS_CREATED<span style="color:#e6db74">}</span><span style="color:#e6db74"> | ollamaEnv=</span><span style="color:#e6db74">${</span>OLLAMA_ENV_APPLIED<span style="color:#e6db74">}</span><span style="color:#e6db74"> | agent=</span><span style="color:#e6db74">${</span>AGENT_SCAFFOLDED<span style="color:#e6db74">}</span><span style="color:#e6db74">&#34;</span>
+</span></span><span style="display:flex;"><span><span style="color:#66d9ef">fi</span>
+</span></span></code></pre></div><p>Human interactive run:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-zsh" data-lang="zsh"><span style="display:flex;"><span>chmod +x ./qwen4_local_toolkit_macos27.zsh <span style="color:#f92672">&amp;&amp;</span> zsh ./qwen4_local_toolkit_macos27.zsh
+</span></span></code></pre></div><h3>5.2 Method 2: AI Agent Full Auto-Config (Copy-Paste Prompt)</h3>
+<p>Using Claude Code, MiniMax Code, Codex, or Antigravity? Save your OS script into the workspace and paste this prompt to let your Agent run diagnostics, generate launchers, and verify every flag automatically:</p>
+<div class="highlight"><pre tabindex="0" style="color:#f8f8f2;background-color:#272822;-moz-tab-size:4;-o-tab-size:4;tab-size:4;-webkit-text-size-adjust:none;"><code class="language-text" data-lang="text"><span style="display:flex;"><span>Run the zero-dependency Qwen4-35B-A3B local diagnostic and setup script for the current OS:
+</span></span><span style="display:flex;"><span>- Windows 11: powershell -ExecutionPolicy Bypass -File .\qwen4_local_toolkit_windows11.ps1 -Auto -Json -Apply -ApplyOllama -ScaffoldAgent -Target .
+</span></span><span style="display:flex;"><span>- Ubuntu 26.04: bash ./qwen4_local_toolkit_ubuntu2604.sh --auto --json --apply --apply-ollama --scaffold-agent --target .
+</span></span><span style="display:flex;"><span>- macOS 27: zsh ./qwen4_local_toolkit_macos27.zsh --auto --json --apply --apply-ollama --scaffold-agent --target .
+</span></span><span style="display:flex;"><span>
+</span></span><span style="display:flex;"><span>After execution, verify all 5 checkpoints:
+</span></span><span style="display:flex;"><span>1. Confirm disk_space_warning is false (target drive has enough room for the GGUF/MLX weights + 20.5B Engram);
+</span></span><span style="display:flex;"><span>2. Report recommended_tier and recommended_quant (plus recommended_mlx_repo on 32GB+ macOS, warning against naive mlx_lm.convert 4-bit);
+</span></span><span style="display:flex;"><span>3. Check ollama_kv_bloat_trap and stale_base_url_trap, and provide activation commands if ~/.qwen4-local/ollama-override.conf or ~/.zshrc was updated;
+</span></span><span style="display:flex;"><span>4. Verify ~/.qwen4-local/launch-qwen4-thinking.*, launch-qwen4-fast.*, and qwen4-sampling-presets.json exist with mmap Engram CPU/SSD offload and --spec-draft-n-max 2;
+</span></span><span style="display:flex;"><span>5. Verify .claude/agents/qwen4-local-worker.md is scaffolded in the workspace targeting http://localhost:8081/v1.
+</span></span></code></pre></div><hr />
+<h2>6. FAQ: 7 Practical Questions Before You Deploy Tomorrow</h2>
+<h3>Q1: Can a 16GB or 18GB laptop really run a 56.8B-tensor model smoothly?</h3>
+<p>Yes—thanks to SSD Engram offloading paired with Unsloth Dynamic 3-bit quants. Pulling <code>UD-IQ3_XXS</code> (17.2 GB active) or <code>UD-Q3_K_XL</code> (19.4 GB active) with <code>--load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU</code> keeps the 20.5B N-gram table on NVMe storage. Unsloth's 300-question benchmark shows <code>UD-IQ3_XXS</code> still retains <strong>94.8% accuracy</strong> (within 0.5 points of full BF16).</p>
+<h3>Q2: Why does my local engine complain that <code>qwen4_moe</code> is unknown?</h3>
+<p>Qwen4 combines Gated DeltaNet, Qwen Sparse Attention, and Layer-2 PLE—none of which exist in older binaries. Update <code>llama.cpp</code> past PR <code>#33626</code>, upgrade <code>transformers</code> to <code>5.26+</code> with <code>pip install tiktoken</code>, or pull the latest Day-0 releases of <code>vLLM</code> and <code>SGLang</code>.</p>
+<h3>Q3: Should I use <code>ollama run qwen4</code> or custom <code>llama-server</code> flags?</h3>
+<p><code>ollama run qwen4</code> (and <code>ollama launch claude --model qwen4</code>) is unbeatable for 10-second convenience, provided you enable <code>OLLAMA_FLASH_ATTENTION=1</code> and <code>OLLAMA_KV_CACHE_TYPE=q4_0</code> to stop long-context KV bloat. If you are on a 24GB GPU or 16–24GB Mac and want maximum speed via <code>--moe-cache-mib</code>, explicit Engram SSD offloading, or custom <code>--ple</code> swaps, running <code>llama-server</code> directly is noticeably faster.</p>
+<h3>Q4: Can I mix a 4-bit MoE backbone with an 8-bit Engram dictionary?</h3>
+<p>Yes! Because Unsloth isolates the Engram table in its own shard and publishes standalone precision variants inside the <code>engram/</code> directory, pairing <code>UD-Q4_K_XL</code> with <code>Qwen4-35B-A3B-engram-Q8_0</code> via <code>--ple</code> cuts Mean KLD by roughly <strong>6%</strong> while barely touching GPU VRAM.</p>
+<h3>Q5: Which <code>reasoning_effort</code> level (<code>xhigh / high / low / off</code>) saves the most time?</h3>
+<p>Be careful with <code>low</code> on multi-step coding agents: Qwen's model card explicitly warns that under-thinking often triggers failed tool calls and retries, increasing total wall-clock time. Keep <code>high</code> (default) for daily coding, drop to <code>off</code> (with <code>temp=0.7, presence_penalty=1.5</code>) for quick prose/translation, and escalate to <code>xhigh</code> for tricky multi-file refactors.</p>
+<h3>Q6: What is the best cloud API option when my local rig is tied up?</h3>
+<p>Official <strong>Qwen Cloud</strong> (<code>qwen4-35b-a3b</code>) or <strong>OpenRouter</strong> (<code>qwen/qwen4-35b-a3b</code>), where providers currently serve it at <strong>$0.04 / 1M input</strong>, <strong>$0.30 / 1M output</strong>, and <strong>$0.003 / 1M cache read</strong> with 0.26–0.59s P50 latency and up to 278 tok/s throughput.</p>
+<h3>Q7: Will hour-long video inputs blow up VRAM?</h3>
+<p>The 27-layer ViT merges 2×2 spatial patches and pairs frames at 2fps, while Gated DeltaNet keeps sequence state bounded. Just remember to override <code>video_preprocessor_config.json</code>'s <code>longest_edge</code> to <code>469762048</code> (~224K video tokens) for long footage—or pass <code>--media-io-kwargs '{"video": {"num_frames": -1}}'</code> in vLLM and tune <code>fps</code> per request.</p>
+<hr />
+<h2>References &amp; Primary Sources</h2>
+<ul>
+  <li>Hugging Face Official Model Repository (<code>config.json</code> &amp; tokenizer spec): <a href="https://huggingface.co/Qwen/Qwen4-35B-A3B" target="_blank" rel="noopener noreferrer">Qwen/Qwen4-35B-A3B</a></li>
+  <li>Hugging Face Day-0 Blog Post (Dec 4, 2026): <a href="https://huggingface.co/blog/qwen4" target="_blank" rel="noopener noreferrer">Welcome Qwen 4: Cutting-edge intelligence on-device</a></li>
+  <li>Unsloth Local Running &amp; Quantization Guide: <a href="https://unsloth.ai/docs/models/qwen4" target="_blank" rel="noopener noreferrer">Qwen4 35B-A3B: How to Run Locally (Engram / MTP / MLX)</a></li>
+  <li>Unsloth Dynamic v3.1 GGUF &amp; MLX Repositories: <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" target="_blank" rel="noopener noreferrer">unsloth/Qwen4-35B-A3B-GGUF</a> / <a href="https://huggingface.co/unsloth/Qwen4-35B-A3B-MLX-4bit" target="_blank" rel="noopener noreferrer">unsloth/Qwen4-35B-A3B-MLX-4bit</a></li>
+  <li>Ollama Official Model Library: <a href="https://ollama.com/library/qwen4" target="_blank" rel="noopener noreferrer">ollama.com/library/qwen4</a></li>
+  <li>OpenRouter Pricing &amp; Telemetry: <a href="https://openrouter.ai/qwen/qwen4-35b-a3b" target="_blank" rel="noopener noreferrer">openrouter.ai/qwen/qwen4-35b-a3b</a></li>
+  <li>Qwen Official Blog &amp; Engine Recipes: <a href="https://qwen.ai/blog?id=qwen4-35b-a3b" target="_blank" rel="noopener noreferrer">qwen.ai/blog?id=qwen4-35b-a3b</a> / <a href="https://recipes.vllm.ai/Qwen/Qwen4-35B-A3B" target="_blank" rel="noopener noreferrer">vLLM Recipe</a> / <a href="https://docs.sglang.io/cookbook/autoregressive/Qwen/Qwen4-35B-A3B" target="_blank" rel="noopener noreferrer">SGLang Cookbook</a></li>
+</ul>
+        </div>
+    </article>
+
+    
+
+
+
+
+  
+  
+    
+  
+
+
+<section aria-label="Comments" style="margin-top:40px"
+  data-gitalk-id="post-2a47f1b1a192dd87a571d15813fa2a8e0cce9ef6" data-gitalk-title="Why Does a &#39;35B&#39; Model Weigh 56.8B? Qwen4-35B-A3B Day-1 Deep Dive: 20.5B Engram SSD Offload, Naive MLX 4-bit Collapse &amp; 3-OS Auto-Config Scripts" data-gitalk-url="https://blog.margrop.net/en/post/qwen4-35b-a3b-engram-offload-and-local-setup-guide/">
+  <h2>Comments</h2>
+  <p>Sign in with GitHub to comment. Chinese and English versions share the same discussion.
+    <a href="https://github.com/margrop/margropcomment.margrop.io/issues?q=is%3Aissue&#43;label%3AGitalk&#43;label%3A%22post-2a47f1b1a192dd87a571d15813fa2a8e0cce9ef6%22" target="_blank" rel="noopener noreferrer">Discuss on GitHub</a>
+  </p>
+  <div id="gitalk-container"></div>
+  <noscript>Enable JavaScript or use the GitHub discussion link above.</noscript>
+</section>
+<link rel="stylesheet" href="/vendor/gitalk/1.8.0/gitalk.css">
+<script src="/vendor/gitalk/1.8.0/gitalk.server-auth.min.js"></script>
+<script>
+  (function () {
+    if (typeof Gitalk === 'undefined') {
+      document.getElementById('gitalk-container').textContent = 'Comments could not load. Use the GitHub discussion link above.';
+      return;
+    }
+    var gitalk = new Gitalk({
+      clientID: "3181fd94e501cc5db0ad",
+      clientSecret: 'server-side',
+      proxy: "https://comments.margrop.net/oauth/token",
+      repo: "margropcomment.margrop.io",
+      owner: "margrop",
+      admin: ["margrop"],
+      id: "post-2a47f1b1a192dd87a571d15813fa2a8e0cce9ef6",
+      language: 'en',
+      createIssueManually: true,
+      distractionFreeMode: false
+    });
+    gitalk.render('gitalk-container');
+  })();
+</script>
+
+
+
+
+
+    
+<div class="site-stats" aria-label="Page Views">
+    <span>Views <span data-page-view-count>--</span></span>
+</div>
+
+
+    
+    
+    <script async src="https://js.users.51.la/21044367.js"></script>
+    <script async charset="UTF-8" id="LA_COLLECT" src="https://sdk.51.la/js-sdk-pro.min.js" onload="LA.init({id: '1vVTUWl7zoRjnKXi', ck: '1vVTUWl7zoRjnKXi'})"></script>
+    <script async src="https://sdk.51.la/perf/js-sdk-perf.min.js" crossorigin="anonymous" onload="new LingQue.Monitor().init({id: '202teQt8THXwqyve'})"></script>
+    <script defer src="/js/page-views.js"></script>
+    <div class="la-theme-widget" data-51la-widget aria-label="51.la Analytics"></div>
+    <script defer src="/js/51la-theme-widget.js"></script>
+</body>
+</html>
