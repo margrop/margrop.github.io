@@ -288,35 +288,35 @@
 <p>这才是 <code>docker.1panel.live</code> 慢的真相——它不是<strong>返回错误</strong>,它是<strong>等很久才返回</strong>。我后来发现这跟它本身的限速策略有关,但那是后面的事。</p>
 <p>我先在脑子里列了一个<strong>先验假设清单</strong>:</p>
 <table>
-  <thead>
-      <tr>
-          <th>假设</th>
-          <th>验证方式</th>
-          <th>结论</th>
-      </tr>
-  </thead>
-  <tbody>
-      <tr>
-          <td>8082 容器本身 CPU/IO 满了?</td>
-          <td><code>docker stats registry-dockerhub</code></td>
-          <td>❌ 0.3% CPU,0 MB/s IO</td>
-      </tr>
-      <tr>
-          <td>宿主机 8082 端口被劫持?</td>
-          <td><code>ss -tlnp | grep 8082</code></td>
-          <td>❌ 正常监听</td>
-      </tr>
-      <tr>
-          <td>本地 9.4G 缓存被清空了?</td>
-          <td><code>du -sh /docker/registry-cache/dockerhub</code></td>
-          <td>❌ 9.4G 还在,blob 都对得上</td>
-      </tr>
-      <tr>
-          <td>走的 upstream 1panel.live 本身慢?</td>
-          <td>直接 curl 测</td>
-          <td>✅ <strong>命中,后面重点查</strong></td>
-      </tr>
-  </tbody>
+	<thead>
+			<tr>
+					<th>假设</th>
+					<th>验证方式</th>
+					<th>结论</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>8082 容器本身 CPU/IO 满了?</td>
+					<td><code>docker stats registry-dockerhub</code></td>
+					<td>❌ 0.3% CPU,0 MB/s IO</td>
+			</tr>
+			<tr>
+					<td>宿主机 8082 端口被劫持?</td>
+					<td><code>ss -tlnp | grep 8082</code></td>
+					<td>❌ 正常监听</td>
+			</tr>
+			<tr>
+					<td>本地 9.4G 缓存被清空了?</td>
+					<td><code>du -sh /docker/registry-cache/dockerhub</code></td>
+					<td>❌ 9.4G 还在,blob 都对得上</td>
+			</tr>
+			<tr>
+					<td>走的 upstream 1panel.live 本身慢?</td>
+					<td>直接 curl 测</td>
+					<td>✅ <strong>命中,后面重点查</strong></td>
+			</tr>
+	</tbody>
 </table>
 <p>所以根因在 <strong>upstream 慢</strong>。但光知道&quot;upstream 慢&quot;还不够,我要搞清楚<strong>为什么慢</strong>、<strong>还有没有更快的可选项</strong>、<strong>怎么样让这台机器自己知道 upstream 挂了然后切走</strong>。</p>
 <p><img src="/post-images/docker-registry-mirror-rebuild-2026/02-timeline.svg" alt="三个坑的时间线:从 docker.io 直连 → dockerproxy 限流 → 最终 hub1.nat.tf" loading="lazy" decoding="async"></p>
@@ -349,34 +349,34 @@
 <p>我家里这台机器的 IP 之前肯定被其他邻居(可能共享 NAT,可能别的机器)用过,<strong>早被 docker.io 标记成&quot;已限流 IP&quot;</strong>。所以哪怕我把 upstream 换到 dockerproxy.net,任何<strong>本地缓存里没有</strong>的镜像,只要去 upstream 拉,就会撞 429 → docker daemon 看到 4xx → &ldquo;manifest unknown&rdquo;。</p>
 <p><strong>到这里,我面对的问题变成一个 2 维矩阵</strong>:</p>
 <table>
-  <thead>
-      <tr>
-          <th>维度 / 选项</th>
-          <th>docker.io 官方(走不通)</th>
-          <th>透传代理(dockerproxy.net)</th>
-          <th>独立缓存(1panel.live / sparkcr / hub1.nat.tf / &hellip;)</th>
-      </tr>
-  </thead>
-  <tbody>
-      <tr>
-          <td>能不能连通</td>
-          <td>❌ 我这台 IP 被封</td>
-          <td>✅</td>
-          <td>✅</td>
-      </tr>
-      <tr>
-          <td>是不是有限流</td>
-          <td>—</td>
-          <td>⚠️ 撞我公网 IP 的 100/6h</td>
-          <td>✅ 不限流(走自建 cache)</td>
-      </tr>
-      <tr>
-          <td>速度</td>
-          <td>—</td>
-          <td>快(1.5s)</td>
-          <td>看具体源</td>
-      </tr>
-  </tbody>
+	<thead>
+			<tr>
+					<th>维度 / 选项</th>
+					<th>docker.io 官方(走不通)</th>
+					<th>透传代理(dockerproxy.net)</th>
+					<th>独立缓存(1panel.live / sparkcr / hub1.nat.tf / &hellip;)</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td>能不能连通</td>
+					<td>❌ 我这台 IP 被封</td>
+					<td>✅</td>
+					<td>✅</td>
+			</tr>
+			<tr>
+					<td>是不是有限流</td>
+					<td>—</td>
+					<td>⚠️ 撞我公网 IP 的 100/6h</td>
+					<td>✅ 不限流(走自建 cache)</td>
+			</tr>
+			<tr>
+					<td>速度</td>
+					<td>—</td>
+					<td>快(1.5s)</td>
+					<td>看具体源</td>
+			</tr>
+	</tbody>
 </table>
 <hr>
 <h2 id="四解决问题实测-8-个候选源选一个能通--不限流--速度也快的">四、解决问题:实测 8 个候选源,选一个&quot;能通 + 不限流 + 速度也快&quot;的</h2>
@@ -384,88 +384,88 @@
 <p>我做了一个非常简单的<strong>真·基准测试</strong>:每一条源都跑 <code>time docker pull $src/library/alpine:3.19</code>,<strong>因为 alpine 只有 3MB 左右,纯网络耗时,不受本地缓存污染</strong>。</p>
 <p>下表是当时的实测结果(同一台机器、同一时间、相同命令):</p>
 <table>
-  <thead>
-      <tr>
-          <th>源</th>
-          <th>实际耗时</th>
-          <th>状态</th>
-          <th>备注</th>
-      </tr>
-  </thead>
-  <tbody>
-      <tr>
-          <td><strong><code>hub1.nat.tf</code></strong></td>
-          <td><strong>~1.4s</strong></td>
-          <td>✅ 健康</td>
-          <td><strong>金牌,选了它</strong></td>
-      </tr>
-      <tr>
-          <td><code>hub.1panel.dev</code></td>
-          <td>2.4s</td>
-          <td>✅ 健康</td>
-          <td>1Panel 三方源</td>
-      </tr>
-      <tr>
-          <td><code>docker.367231.xyz</code></td>
-          <td>2.4s</td>
-          <td>✅ 健康</td>
-          <td>1Panel 核心用户 GXL 驱动</td>
-      </tr>
-      <tr>
-          <td><code>dockerproxy.cool</code></td>
-          <td>2.4s</td>
-          <td>✅ 健康</td>
-          <td>EdgeOne CDN</td>
-      </tr>
-      <tr>
-          <td><code>docker-registry.nmqu.com</code></td>
-          <td>3.0s</td>
-          <td>✅ 健康</td>
-          <td>奶昔论坛</td>
-      </tr>
-      <tr>
-          <td><code>dockerproxy.net</code></td>
-          <td>1.5s</td>
-          <td>⚠️ <strong>撞 100/6h 限流</strong></td>
-          <td>跟限流 IP 撞到一起</td>
-      </tr>
-      <tr>
-          <td><code>docker.sparkcr.cn</code></td>
-          <td>15.3s</td>
-          <td>✅ 健康但慢</td>
-          <td>ESA + 广东 BGP</td>
-      </tr>
-      <tr>
-          <td><code>hub3.nat.tf</code></td>
-          <td>4.3s</td>
-          <td>⚠️ 不稳(偶发 500)</td>
-          <td>棉花云 东京节点</td>
-      </tr>
-      <tr>
-          <td><code>docker.hlmirror.com</code></td>
-          <td>4.7s</td>
-          <td>❌ 跳登录墙</td>
-          <td>厚浪云,需要扫码登录</td>
-      </tr>
-      <tr>
-          <td><code>docker.1panel.live</code></td>
-          <td>4.7s</td>
-          <td>❌ &ldquo;only support mainland China&rdquo;</td>
-          <td>撞 C-class-private 出口 IP</td>
-      </tr>
-      <tr>
-          <td><code>docker.1ms.run</code></td>
-          <td>—</td>
-          <td>❌ 假源</td>
-          <td>返回 nginx 的假 manifest,不是真源</td>
-      </tr>
-      <tr>
-          <td><code>hub.rat.dev</code></td>
-          <td>—</td>
-          <td>❌ 跳 1ms.run</td>
-          <td>同上</td>
-      </tr>
-  </tbody>
+	<thead>
+			<tr>
+					<th>源</th>
+					<th>实际耗时</th>
+					<th>状态</th>
+					<th>备注</th>
+			</tr>
+	</thead>
+	<tbody>
+			<tr>
+					<td><strong><code>hub1.nat.tf</code></strong></td>
+					<td><strong>~1.4s</strong></td>
+					<td>✅ 健康</td>
+					<td><strong>金牌,选了它</strong></td>
+			</tr>
+			<tr>
+					<td><code>hub.1panel.dev</code></td>
+					<td>2.4s</td>
+					<td>✅ 健康</td>
+					<td>1Panel 三方源</td>
+			</tr>
+			<tr>
+					<td><code>docker.367231.xyz</code></td>
+					<td>2.4s</td>
+					<td>✅ 健康</td>
+					<td>1Panel 核心用户 GXL 驱动</td>
+			</tr>
+			<tr>
+					<td><code>dockerproxy.cool</code></td>
+					<td>2.4s</td>
+					<td>✅ 健康</td>
+					<td>EdgeOne CDN</td>
+			</tr>
+			<tr>
+					<td><code>docker-registry.nmqu.com</code></td>
+					<td>3.0s</td>
+					<td>✅ 健康</td>
+					<td>奶昔论坛</td>
+			</tr>
+			<tr>
+					<td><code>dockerproxy.net</code></td>
+					<td>1.5s</td>
+					<td>⚠️ <strong>撞 100/6h 限流</strong></td>
+					<td>跟限流 IP 撞到一起</td>
+			</tr>
+			<tr>
+					<td><code>docker.sparkcr.cn</code></td>
+					<td>15.3s</td>
+					<td>✅ 健康但慢</td>
+					<td>ESA + 广东 BGP</td>
+			</tr>
+			<tr>
+					<td><code>hub3.nat.tf</code></td>
+					<td>4.3s</td>
+					<td>⚠️ 不稳(偶发 500)</td>
+					<td>棉花云 东京节点</td>
+			</tr>
+			<tr>
+					<td><code>docker.hlmirror.com</code></td>
+					<td>4.7s</td>
+					<td>❌ 跳登录墙</td>
+					<td>厚浪云,需要扫码登录</td>
+			</tr>
+			<tr>
+					<td><code>docker.1panel.live</code></td>
+					<td>4.7s</td>
+					<td>❌ &ldquo;only support mainland China&rdquo;</td>
+					<td>撞 C-class-private 出口 IP</td>
+			</tr>
+			<tr>
+					<td><code>docker.1ms.run</code></td>
+					<td>—</td>
+					<td>❌ 假源</td>
+					<td>返回 nginx 的假 manifest,不是真源</td>
+			</tr>
+			<tr>
+					<td><code>hub.rat.dev</code></td>
+					<td>—</td>
+					<td>❌ 跳 1ms.run</td>
+					<td>同上</td>
+			</tr>
+	</tbody>
 </table>
 <p><strong>赢家</strong>:<strong><code>hub1.nat.tf</code></strong>(棉花云美西节点),<strong>1.4 秒</strong> 拉完一个 alpine,而且<strong>走的是独立缓存后端,不在 docker.io 限流名单里</strong>。</p>
 <p><img src="/post-images/docker-registry-mirror-rebuild-2026/03-bench.svg" alt="8 个候选源的实测耗时条形图" loading="lazy" decoding="async"></p>
