@@ -262,35 +262,35 @@
 <p>So why was alpine taking 5 minutes?</p>
 <p>The first three suspicions were wrong:</p>
 <table>
-	<thead>
-			<tr>
-					<th>Hypothesis</th>
-					<th>How I checked</th>
-					<th>Result</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>Container itself CPU/IO bound?</td>
-					<td><code>docker stats registry-dockerhub</code></td>
-					<td>❌ 0.3% CPU, 0 MB/s IO</td>
-			</tr>
-			<tr>
-					<td>Port 8082 hijacked?</td>
-					<td><code>ss -tlnp | grep 8082</code></td>
-					<td>❌ Normal listener</td>
-			</tr>
-			<tr>
-					<td>9.4 GB cache wiped?</td>
-					<td><code>du -sh /docker/registry-cache/dockerhub</code></td>
-					<td>❌ Still 9.4 GB, blobs intact</td>
-			</tr>
-			<tr>
-					<td>Upstream <code>docker.1panel.live</code> slow?</td>
-					<td>direct curl probe</td>
-					<td>✅ <strong>Bingo. The slow path.</strong></td>
-			</tr>
-	</tbody>
+  <thead>
+      <tr>
+          <th>Hypothesis</th>
+          <th>How I checked</th>
+          <th>Result</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>Container itself CPU/IO bound?</td>
+          <td><code>docker stats registry-dockerhub</code></td>
+          <td>❌ 0.3% CPU, 0 MB/s IO</td>
+      </tr>
+      <tr>
+          <td>Port 8082 hijacked?</td>
+          <td><code>ss -tlnp | grep 8082</code></td>
+          <td>❌ Normal listener</td>
+      </tr>
+      <tr>
+          <td>9.4 GB cache wiped?</td>
+          <td><code>du -sh /docker/registry-cache/dockerhub</code></td>
+          <td>❌ Still 9.4 GB, blobs intact</td>
+      </tr>
+      <tr>
+          <td>Upstream <code>docker.1panel.live</code> slow?</td>
+          <td>direct curl probe</td>
+          <td>✅ <strong>Bingo. The slow path.</strong></td>
+      </tr>
+  </tbody>
 </table>
 <p><code>1panel.live</code> was <strong>not erroring</strong>, it was <strong>waiting</strong>. The full <code>5m14s</code> elapsed while the container was silently holding a connection to that upstream, and <code>tcpdump</code> showed almost zero bytes flowing back during the wait. Classic slow-upstream pattern, not a transient outage.</p>
 <p>So the root cause was upstream. But that alone wasn&rsquo;t enough — I needed to figure out <strong>why</strong> it was slow, <strong>what else was available</strong>, and <strong>how to make the host detect and recover when its primary mirror dies</strong>.</p>
@@ -319,122 +319,122 @@
 </span></span></code></pre></div><p>Note the key fact: even when going through a &ldquo;proxy,&rdquo; <strong>Docker Hub&rsquo;s server still sees my own public IP</strong>, because <code>dockerproxy.net</code> is a transparent passthrough. My NAT&rsquo;s public IP was already on Docker Hub&rsquo;s &ldquo;naughty list&rdquo; (probably due to past heavy CI use or shared NAT abuse), so <strong>any cold pull against Docker Hub — even via a transparent proxy — 429s</strong>.</p>
 <p>So I was facing a 2-D matrix:</p>
 <table>
-	<thead>
-			<tr>
-					<th>Dimension</th>
-					<th><code>registry-1.docker.io</code> (official)</th>
-					<th>Transparent proxy (<code>dockerproxy.net</code>)</th>
-					<th>Independent cache (<code>1panel.live</code> / <code>sparkcr</code> / <code>hub1.nat.tf</code> / &hellip;)</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td>Reachable from my host?</td>
-					<td>❌ IP blackholed</td>
-					<td>✅</td>
-					<td>✅</td>
-			</tr>
-			<tr>
-					<td>Subject to 100/6h rate limit?</td>
-					<td>—</td>
-					<td>⚠️ Yes, on my IP</td>
-					<td>✅ No (cached)</td>
-			</tr>
-			<tr>
-					<td>Speed</td>
-					<td>—</td>
-					<td>Fast (1.5s)</td>
-					<td>Varies by source</td>
-			</tr>
-	</tbody>
+  <thead>
+      <tr>
+          <th>Dimension</th>
+          <th><code>registry-1.docker.io</code> (official)</th>
+          <th>Transparent proxy (<code>dockerproxy.net</code>)</th>
+          <th>Independent cache (<code>1panel.live</code> / <code>sparkcr</code> / <code>hub1.nat.tf</code> / &hellip;)</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>Reachable from my host?</td>
+          <td>❌ IP blackholed</td>
+          <td>✅</td>
+          <td>✅</td>
+      </tr>
+      <tr>
+          <td>Subject to 100/6h rate limit?</td>
+          <td>—</td>
+          <td>⚠️ Yes, on my IP</td>
+          <td>✅ No (cached)</td>
+      </tr>
+      <tr>
+          <td>Speed</td>
+          <td>—</td>
+          <td>Fast (1.5s)</td>
+          <td>Varies by source</td>
+      </tr>
+  </tbody>
 </table>
 <hr>
 <h2 id="3-solution-measure-8-candidate-mirrors-on-the-same-host-at-the-same-time">3. Solution: Measure 8 Candidate Mirrors on the Same Host, at the Same Time</h2>
 <p>I realized <strong>a source&rsquo;s &ldquo;community reputation&rdquo; was worthless here</strong>. <code>1panel.live</code> was supposed to be reliable — the configuration of my mirror had been pointing at it for two years — and yet on my actual host, at the actual moment, it was the slowest option. Every mirror behaves differently on different egress IPs, different time windows, with or without their own CDN, with or without active rate-limiting. <strong>Only a measurement on my own hardware is real data.</strong></p>
 <p>I ran a deliberately simple benchmark: <code>time docker pull $src/library/alpine:3.19</code>. Alpine is ~3 MB, so it&rsquo;s basically pure network time, with no local cache pollution. (The <code>mirror.local</code> placeholder below is a redacted private-LAN hostname and is not load-bearing for the diagnosis.)</p>
 <table>
-	<thead>
-			<tr>
-					<th>Source</th>
-					<th>Time</th>
-					<th>Status</th>
-					<th>Notes</th>
-			</tr>
-	</thead>
-	<tbody>
-			<tr>
-					<td><strong><code>hub1.nat.tf</code></strong></td>
-					<td><strong>~1.4s</strong></td>
-					<td>✅ Healthy</td>
-					<td><strong>The winner. Chose it.</strong></td>
-			</tr>
-			<tr>
-					<td><code>hub.1panel.dev</code></td>
-					<td>2.4s</td>
-					<td>✅ Healthy</td>
-					<td>1Panel community mirror</td>
-			</tr>
-			<tr>
-					<td><code>docker.367231.xyz</code></td>
-					<td>2.4s</td>
-					<td>✅ Healthy</td>
-					<td>1Panel community mirror</td>
-			</tr>
-			<tr>
-					<td><code>dockerproxy.cool</code></td>
-					<td>2.4s</td>
-					<td>✅ Healthy</td>
-					<td>EdgeOne CDN</td>
-			</tr>
-			<tr>
-					<td><code>docker-registry.nmqu.com</code></td>
-					<td>3.0s</td>
-					<td>✅ Healthy</td>
-					<td>Forum-maintained</td>
-			</tr>
-			<tr>
-					<td><code>dockerproxy.net</code></td>
-					<td>1.5s</td>
-					<td>⚠️ <strong>Hits 100/6h on cold pull</strong></td>
-					<td>Transparent, my IP is throttled</td>
-			</tr>
-			<tr>
-					<td><code>docker.sparkcr.cn</code></td>
-					<td>15.3s</td>
-					<td>✅ Healthy but slow</td>
-					<td>ESA + Guangdong BGP</td>
-			</tr>
-			<tr>
-					<td><code>hub3.nat.tf</code></td>
-					<td>4.3s</td>
-					<td>⚠️ Flaky (occasional 500)</td>
-					<td>Cloud-Tokyo node</td>
-			</tr>
-			<tr>
-					<td><code>docker.hlmirror.com</code></td>
-					<td>4.7s</td>
-					<td>❌ Login wall</td>
-					<td>Requires QR-code login</td>
-			</tr>
-			<tr>
-					<td><code>docker.1panel.live</code></td>
-					<td>4.7s</td>
-					<td>❌ &ldquo;only support mainland China&rdquo;</td>
-					<td>My egress IP rejected</td>
-			</tr>
-			<tr>
-					<td><code>docker.1ms.run</code></td>
-					<td>—</td>
-					<td>❌ Fake source</td>
-					<td>Returns wrong manifest content</td>
-			</tr>
-			<tr>
-					<td><code>hub.rat.dev</code></td>
-					<td>—</td>
-					<td>❌ Redirects to 1ms.run</td>
-					<td>Same fake chain</td>
-			</tr>
-	</tbody>
+  <thead>
+      <tr>
+          <th>Source</th>
+          <th>Time</th>
+          <th>Status</th>
+          <th>Notes</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><strong><code>hub1.nat.tf</code></strong></td>
+          <td><strong>~1.4s</strong></td>
+          <td>✅ Healthy</td>
+          <td><strong>The winner. Chose it.</strong></td>
+      </tr>
+      <tr>
+          <td><code>hub.1panel.dev</code></td>
+          <td>2.4s</td>
+          <td>✅ Healthy</td>
+          <td>1Panel community mirror</td>
+      </tr>
+      <tr>
+          <td><code>docker.367231.xyz</code></td>
+          <td>2.4s</td>
+          <td>✅ Healthy</td>
+          <td>1Panel community mirror</td>
+      </tr>
+      <tr>
+          <td><code>dockerproxy.cool</code></td>
+          <td>2.4s</td>
+          <td>✅ Healthy</td>
+          <td>EdgeOne CDN</td>
+      </tr>
+      <tr>
+          <td><code>docker-registry.nmqu.com</code></td>
+          <td>3.0s</td>
+          <td>✅ Healthy</td>
+          <td>Forum-maintained</td>
+      </tr>
+      <tr>
+          <td><code>dockerproxy.net</code></td>
+          <td>1.5s</td>
+          <td>⚠️ <strong>Hits 100/6h on cold pull</strong></td>
+          <td>Transparent, my IP is throttled</td>
+      </tr>
+      <tr>
+          <td><code>docker.sparkcr.cn</code></td>
+          <td>15.3s</td>
+          <td>✅ Healthy but slow</td>
+          <td>ESA + Guangdong BGP</td>
+      </tr>
+      <tr>
+          <td><code>hub3.nat.tf</code></td>
+          <td>4.3s</td>
+          <td>⚠️ Flaky (occasional 500)</td>
+          <td>Cloud-Tokyo node</td>
+      </tr>
+      <tr>
+          <td><code>docker.hlmirror.com</code></td>
+          <td>4.7s</td>
+          <td>❌ Login wall</td>
+          <td>Requires QR-code login</td>
+      </tr>
+      <tr>
+          <td><code>docker.1panel.live</code></td>
+          <td>4.7s</td>
+          <td>❌ &ldquo;only support mainland China&rdquo;</td>
+          <td>My egress IP rejected</td>
+      </tr>
+      <tr>
+          <td><code>docker.1ms.run</code></td>
+          <td>—</td>
+          <td>❌ Fake source</td>
+          <td>Returns wrong manifest content</td>
+      </tr>
+      <tr>
+          <td><code>hub.rat.dev</code></td>
+          <td>—</td>
+          <td>❌ Redirects to 1ms.run</td>
+          <td>Same fake chain</td>
+      </tr>
+  </tbody>
 </table>
 <p>Winner: <strong><code>hub1.nat.tf</code></strong>, at <strong>1.4 seconds</strong> for alpine, on a backend that is <strong>not on Docker Hub&rsquo;s IP rate-limit list</strong>.</p>
 <p><img src="/post-images/docker-registry-mirror-rebuild-2026/03-bench.svg" alt="Real benchmark bars for 8 mirrors on the same host" loading="lazy" decoding="async"></p>
